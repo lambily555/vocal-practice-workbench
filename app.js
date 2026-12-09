@@ -122,16 +122,16 @@ function showLyrics(take) {
 }
 
 async function loadTrackers() {
-  const base = 'studio://local/models';
-  const { FilesetResolver, FaceLandmarker, PoseLandmarker } = await import(base + '/vision_bundle.mjs');
-  const vision = await FilesetResolver.forVisionTasks(base + '/wasm');
+  const base = new URL('models/', document.baseURI).href;
+  const { FilesetResolver, FaceLandmarker, PoseLandmarker } = await import(base + 'vision_bundle.mjs');
+  const vision = await FilesetResolver.forVisionTasks(base + 'wasm');
   await Promise.allSettled([
     FaceLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: base + '/face_landmarker.task' },
+      baseOptions: { modelAssetPath: base + 'face_landmarker.task' },
       runningMode: 'VIDEO', outputFacialTransformationMatrixes: true
     }).then(model => { face = model; }),
     PoseLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: base + '/pose_landmarker_lite.task' },
+      baseOptions: { modelAssetPath: base + 'pose_landmarker_lite.task' },
       runningMode: 'VIDEO'
     }).then(model => { pose = model; })
   ]);

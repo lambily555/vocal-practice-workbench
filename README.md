@@ -2,7 +2,13 @@
 
 Windows 64 位桌面练唱 App。唱歌时实时显示音名、频率、音分指针和音高曲线，并可结合人像、动作线条和声道剖面回看。录制副本保存在本机，重启后可以继续回看或删除。
 
-## 下载测试版
+## 网页版
+
+[打开练唱工作台网页版](https://lambily555.github.io/vocal-practice-workbench/)
+
+用 Chrome 或 Edge 打开，点击「开始录制」后允许浏览器使用麦克风和摄像头。录制保存在当前浏览器中，可以从「录制副本」回看或删除。网页版和桌面版各自保留录制。
+
+## 下载 Windows 测试版
 
 [下载 Windows 64 位便携包](https://github.com/lambily555/vocal-practice-workbench/releases/download/v0.1.0-test.1/VocalPractice-Windows-x64-test.zip)
 

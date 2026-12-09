@@ -52,7 +52,7 @@ function start() {
   protocol.handle('studio', request => {
     const url = new URL(request.url);
     const file = path.resolve(__dirname, '.' + decodeURIComponent(url.pathname));
-    const allowed = ['index.html', 'app.js', 'pitch.js', 'review.js', 'style.css'].some(name => file === path.join(__dirname, name))
+    const allowed = ['index.html', 'app.js', 'pitch.js', 'review.js', 'web-store.js', 'style.css'].some(name => file === path.join(__dirname, name))
       || file.startsWith(path.join(__dirname, 'models') + path.sep);
     return url.host === 'local' && allowed
       ? net.fetch(pathToFileURL(file).href) : new Response(null, { status: 404 });
