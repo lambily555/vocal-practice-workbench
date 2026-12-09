@@ -1,2 +1,20 @@
-# vocal-practice-workbench
-练唱工作台 · Windows 便携测试版
+# 练唱工作台
+
+Windows 64 位桌面练唱 App。唱歌时实时显示音名、频率、音分指针和音高曲线，并可结合人像、动作线条和声道剖面回看。录制副本保存在本机，重启后可以继续回看或删除。
+
+## 下载测试版
+
+[下载 Windows 64 位便携包](https://github.com/lambily555/vocal-practice-workbench/releases/download/v0.1.0-test.1/VocalPractice-Windows-x64-test.zip)
+
+完整解压到可写目录，双击「启动练唱.cmd」。第一次启动会创建桌面快捷方式。录制时可按需开启摄像头，请允许 Windows 的麦克风和摄像头权限。
+
+## 运行源码
+
+在 Windows 上安装 Node.js 后，在仓库目录执行：
+
+```powershell
+npm install
+npm start
+```
+
+动作识别的运行文件和模型已放在 `models` 中。应用源码、图标和离线模型对应上面的测试版。声道剖面的内部结构为解剖示意，音高当前支持实时显示。

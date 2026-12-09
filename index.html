@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>练唱工作台</title><link rel="stylesheet" href="style.css"></head><body>
+<header><div><h1>练唱工作台</h1><p id="status" role="status">点击开始录制，音准图会实时显示你唱出的音。</p></div><div class="controls">
+<button id="feedback" disabled>问题与练法</button>
+<button id="takeLibrary" aria-haspopup="dialog">录制副本</button>
+<details class="volume-menu"><summary>音量</summary><div class="volume-panel"><label for="appVolume">播放音量 <output id="volumeValue" for="appVolume">100%</output></label><input id="appVolume" type="range" min="0" max="200" step="5" value="100"></div></details>
+<label><input type="checkbox" id="camera" checked> 摄像头</label>
+<button id="record" class="primary">● 开始录制</button></div></header>
+<main class="workspace"><div class="stage">
+<section class="portrait">
+<div class="portrait-pair">
+<div class="portrait-panel"><h2>实时人像与动作</h2><div class="view"><video id="video" playsinline></video><canvas id="overlay" width="480" height="640"></canvas><span id="placeholder">开始录制后显示人像和动作关键点</span></div></div>
+<div class="portrait-panel"><h2>声道剖面 <span id="tractStatus">等待人像</span></h2><div class="tract-view"><canvas id="tract" width="420" height="500" aria-label="随嘴型和下颌动作变化的声道示意"></canvas><p>绿色随实测动作变化。内部结构为示意。</p></div></div>
+</div>
+<div class="motion-footer"><p id="motion">开口、头部角度与肩部位置</p><div class="contour-key" aria-label="轮廓图例"><span>面部</span><span>嘴唇</span><span>下颌</span><span>肩线／头肩连线</span></div></div>
+</section>
+<section><h2>逐句回放</h2><div id="lyrics"></div>
+<div class="transport">
+<button id="play" class="transport-button" aria-label="播放" title="播放" disabled><span class="transport-icon icon-play" aria-hidden="true"></span></button>
+<button id="swap" class="transport-button" aria-label="切换录制" title="切换录制" disabled><span class="transport-icon icon-swap" aria-hidden="true"></span></button>
+<input id="seek" aria-label="回放位置" type="range" min="0" max="0" step=".01" value="0" disabled>
+<span id="time">0.0 秒</span></div><div id="flags"></div></section>
+</div><aside class="analysis">
+<section><h2>音准 <span id="reading">等待发声</span></h2>
+<div class="controls"><label>练习 <select id="mode"><option value="free">自由清唱</option><option value="note">单音练习</option><option value="phrase">短句练习</option></select></label>
+<label id="targetLabel">目标音 / 调 <select id="target"></select></label><button id="listen">试听</button></div>
+<div id="tuner" class="tuner">
+  <div class="tuner-reading"><strong id="tunerNote">—</strong><span id="tunerHz">等待发声</span><span id="tunerCents"></span></div>
+  <div id="tunerMeter" class="tuner-meter" role="meter" aria-label="相对最近半音的音分" aria-valuemin="-50" aria-valuemax="50" aria-valuenow="0" aria-valuetext="等待发声"><i id="tunerNeedle" hidden></i></div>
+  <div class="tuner-scale" aria-hidden="true"><span>−50</span><span>0 音分</span><span>+50</span></div>
+</div>
+<canvas id="chart" width="800" height="220" aria-label="目标音和实唱音高曲线"></canvas>
+<div class="legend"><span>━━ 实唱</span><span id="targetLegend">┄┄ 目标</span><span>━━ 上一遍</span></div><div id="keyboard" aria-label="钢琴键盘"></div>
+</section>
+<section><h2>频谱 <span>0–5 kHz</span></h2><canvas id="spectrum" width="800" height="160"></canvas><p>可比较同一音高、同一元音的频谱变化。</p></section>
+</aside>
+</main>
+<dialog id="review" aria-labelledby="reviewTitle"><header><h2 id="reviewTitle">问题与练法</h2><form method="dialog"><button>关闭</button></form></header>
+<p>发声动作结合音高和录像回看。声带开合、肌肉用力和各腔体的贡献，当前设备无法直接判定。</p>
+<div id="findings"></div></dialog>
+<dialog id="library" aria-labelledby="libraryTitle"><header><h2 id="libraryTitle">录制副本</h2><form method="dialog"><button>返回练唱</button></form></header>
+<p>录制副本保存在本机，重新打开 App 后仍可回看。</p>
+<div id="takeList"></div></dialog>
+<script src="pitch.js"></script><script src="review.js"></script><script src="app.js"></script></body></html>

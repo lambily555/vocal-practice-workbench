@@ -1,0 +1,757 @@
+const $ = id => document.getElementById(id);
+const video = $('video');
+const phrase = [0, 2, 4, 2, 0];
+const syllables = ['来', '唱', '一', '个', '音'];
+const frameStep = 0.06;
+let audio, stream, recorder, timer, started, active, current, previous;
+let playbackGain, toneGain;
+const takes = [];
+let takeNumber = 0;
+const takeModes = { free: '自由清唱', note: '单音练习', phrase: '短句练习' };
+let face, pose, trackers;
+let working = false;
+const savedVolume = Number(localStorage.getItem('playbackVolume') ?? 100);
+$('appVolume').value = Number.isFinite(savedVolume) ? savedVolume : 100;
+
+function applyVolume() {
+  const level = Number($('appVolume').value);
+  $('volumeValue').value = level + '%';
+  if (playbackGain) playbackGain.gain.value = working ? 0 : level / 100;
+  if (toneGain) toneGain.gain.value = level / 100;
+}
+$('appVolume').oninput = () => {
+  localStorage.setItem('playbackVolume', $('appVolume').value);
+  applyVolume();
+};
+applyVolume();
+const faceContours = {
+  mouth: [
+    [61,40,37,0,267,270,291,321,314,17,84,91,61],
+    [78,82,13,312,308,317,14,87,78]
+  ],
+  jaw: [[234,93,132,58,172,136,150,176,148,152,377,400,379,365,397,288,361,323,454]],
+  face: [
+    [234,127,162,21,54,103,67,109,10,338,297,332,284,251,389,356,454],
+    [70,63,105,66,107], [336,296,334,293,300],
+    [33,160,158,133,153,144,33], [362,385,387,263,373,380,362],
+    [168,6,197,195,5,4,2], [98,97,2,326,327]
+  ]
+};
+const contourColors = { mouth: '#82e2be', jaw: '#d5b773', face: '#88c6e7', posture: '#c5a9eb' };
+
+function makeButton(label, action, parent) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = action;
+  parent.append(button);
+  return button;
+}
+
+for (let note = 48; note <= 84; note++) $('target').add(new Option(noteName(note), note));
+$('target').value = 60;
+for (let note = 60; note <= 83; note++) {
+  const key = makeButton(noteName(note), () => {
+    if (working) return;
+    $('target').value = note;
+    updateSetup();
+    sound([note]);
+  }, $('keyboard'));
+  key.dataset.note = note;
+  if (noteName(note).includes('♯')) key.className = 'sharp';
+}
+
+function setup() {
+  return { mode: $('mode').value, root: Number($('target').value) };
+}
+
+function targetAt(take, time) {
+  if (take.mode === 'free') return null;
+  if (take.mode === 'note') return take.root;
+  const interval = phrase[Math.floor(time)];
+  return interval === undefined ? null : take.root + interval;
+}
+
+async function sound(notes) {
+  if (working || !notes.length) return;
+  audio ??= new AudioContext();
+  await audio.resume();
+  if (!toneGain) toneGain = audio.createGain().connect(audio.destination);
+  applyVolume();
+  notes.forEach((note, index) => {
+    const start = audio.currentTime + index + 0.02;
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    oscillator.frequency.value = frequency(note);
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(0.16, start + 0.025);
+    gain.gain.linearRampToValueAtTime(0, start + 0.84);
+    oscillator.connect(gain).connect(toneGain);
+    oscillator.start(start);
+    oscillator.stop(start + 0.86);
+  });
+  toneUntil = performance.now() + notes.length * 1000;
+}
+let toneUntil = 0;
+
+function quizNotes() {
+  const { mode, root } = setup();
+  if (mode === 'free') return [];
+  return mode === 'phrase' ? phrase.map(interval => root + interval) : [root];
+}
+$('listen').onclick = () => sound(quizNotes());
+$('mode').onchange = updateSetup;
+$('target').onchange = updateSetup;
+
+function updateSetup() {
+  const free = setup().mode === 'free';
+  $('targetLabel').hidden = free;
+  $('listen').hidden = free;
+  const take = active ?? current;
+  paint(take, take?.frames.at(-1)?.time ?? 0);
+  showLyrics(take ?? setup());
+}
+
+function showLyrics(take) {
+  $('lyrics').replaceChildren();
+  if (take.mode !== 'phrase') return;
+  syllables.forEach((label, index) => makeButton(
+    label + ' · ' + noteName(take.root + phrase[index]),
+    () => active || !current ? sound([take.root + phrase[index]]) : seek(index),
+    $('lyrics')
+  ));
+}
+
+async function loadTrackers() {
+  const base = 'studio://local/models';
+  const { FilesetResolver, FaceLandmarker, PoseLandmarker } = await import(base + '/vision_bundle.mjs');
+  const vision = await FilesetResolver.forVisionTasks(base + '/wasm');
+  await Promise.allSettled([
+    FaceLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: base + '/face_landmarker.task' },
+      runningMode: 'VIDEO', outputFacialTransformationMatrixes: true
+    }).then(model => { face = model; }),
+    PoseLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: base + '/pose_landmarker_lite.task' },
+      runningMode: 'VIDEO'
+    }).then(model => { pose = model; })
+  ]);
+}
+
+function readMotion(now, take) {
+  if (!take.video || video.readyState < 2) return null;
+  const result = face?.detectForVideo(video, now);
+  const landmarks = result?.faceLandmarks[0];
+  const body = pose?.detectForVideo(video, now)?.landmarks[0];
+  const matrix = result?.facialTransformationMatrixes[0]?.data;
+  const distance = (a, b) => Math.hypot((landmarks[a].x - landmarks[b].x) * video.videoWidth,
+    (landmarks[a].y - landmarks[b].y) * video.videoHeight);
+  const eyeWidth = landmarks ? distance(33, 263) : null;
+  const ratio = eyeWidth ? distance(13, 14) / eyeWidth : null;
+  const lipWidth = eyeWidth ? distance(61, 291) / eyeWidth : null;
+  const jaw = eyeWidth ? distance(2, 152) / eyeWidth : null;
+  take.jawBaseline ??= jaw;
+  const headAngle = matrix ? Math.atan2(matrix[6], matrix[10]) * 180 / Math.PI : null;
+  const shoulder = body?.[11]?.visibility > 0.55 && body?.[12]?.visibility > 0.55
+    ? [body[11], body[12]] : [];
+  const contours = landmarks ? Object.entries(faceContours).flatMap(([group, lines]) =>
+    lines.map(indices => ({ group, points: indices.map(index => landmarks[index]) }))) : [];
+  if (shoulder.length) {
+    const [left, right] = shoulder;
+    const midpoint = { x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 };
+    contours.push({ group: 'posture', points: shoulder });
+    if (landmarks) contours.push({ group: 'posture', points: [landmarks[152], midpoint], dashed: true });
+  }
+  return contours.length ? { ratio, lipWidth, jawShift: jaw == null ? null : jaw - take.jawBaseline, headAngle, contours } : null;
+}
+
+function watch(analyser, take) {
+  const samples = new Float32Array(analyser.fftSize);
+  const bins = new Uint8Array(analyser.frequencyBinCount);
+  let motion;
+  let frameCount = 0;
+  timer = setInterval(() => {
+    const now = performance.now();
+    const time = (now - started) / 1000;
+    if (time >= 90) {
+      recorder.stop();
+      return;
+    }
+    if (time < 0) return;
+    analyser.getFloatTimeDomainData(samples);
+    analyser.getByteFrequencyData(bins);
+    const hz = pitch(samples, audio.sampleRate);
+    if (!(frameCount++ % 2)) {
+      try { motion = readMotion(now, take); } catch { motion = null; }
+    }
+    const spectrum = Array.from({ length: 200 }, (_, i) =>
+      bins[Math.round(i * 25 * analyser.fftSize / audio.sampleRate)]);
+    take.frames.push({ time, hz, motion, spectrum, axisCenter: followPitch(take, hz) });
+    paint(take, time);
+  }, frameStep * 1000);
+}
+
+function followPitch(take, hz) {
+  if (take.mode !== 'free') return null;
+  const center = take.frames.at(-1)?.axisCenter ?? null;
+  if (!hz) return center;
+  const note = Math.round(midi(hz));
+  if (center === null) return note;
+  if (Math.abs(note - center) <= 4) return center;
+  const recent = take.frames.slice(-2);
+  const direction = Math.sign(note - center);
+  return recent.length === 2 && recent.every(frame =>
+    frame.hz && direction * (Math.round(midi(frame.hz)) - center) > 4) ? note : center;
+}
+
+function lock(value) {
+  working = value;
+  applyVolume();
+  for (const id of ['camera', 'mode', 'target']) $(id).disabled = value;
+  $('listen').disabled = value || setup().mode === 'free';
+  $('play').disabled = value || !current;
+  $('seek').disabled = value || !current;
+  $('swap').disabled = value || !previous;
+  $('feedback').disabled = value || !current;
+  $('takeLibrary').disabled = value;
+}
+
+$('record').onclick = async () => {
+  if (recorder?.state === 'recording') {
+    $('record').disabled = true;
+    recorder.stop();
+    return;
+  }
+  if (working) return;
+  const settings = setup();
+  if (performance.now() < toneUntil) {
+    $('status').textContent = '目标音播放完毕后再开始录制。';
+    return;
+  }
+  lock(true);
+  $('record').disabled = true;
+  const take = { ...settings, video: $('camera').checked, frames: [] };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      video: take.video ? { width: 640, height: 480 } : false
+    });
+    audio ??= new AudioContext();
+    await audio.resume();
+    const source = audio.createMediaStreamSource(stream);
+    const analyser = audio.createAnalyser();
+    analyser.fftSize = audio.sampleRate > 64000 ? 4096 : 2048;
+    source.connect(analyser);
+    recorder = new MediaRecorder(stream);
+    const chunks = [];
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    recorder.onstop = async () => {
+      clearInterval(timer);
+      source.disconnect();
+      stream.getTracks().forEach(track => track.stop());
+      active = null;
+      let saved = false;
+      if (chunks.length) {
+        const blob = new Blob(chunks, { type: recorder.mimeType });
+        previous = current;
+        take.url = URL.createObjectURL(blob);
+        take.duration = (performance.now() - started) / 1000;
+        take.number = ++takeNumber;
+        take.recordedAt = new Date().toISOString();
+        take.id = crypto.randomUUID();
+        take.mimeType = recorder.mimeType;
+        takes.push(take);
+        current = take;
+        $('status').textContent = '正在保存录制副本…';
+        try {
+          const { url, ...recording } = take;
+          await recordingStore.save(recording, new Uint8Array(await blob.arrayBuffer()));
+          take.saved = saved = true;
+        } catch {
+          $('status').textContent = '无法保存到本机。这段录制暂时保留在当前窗口。';
+        }
+      }
+      lock(false);
+      $('record').disabled = false;
+      $('record').textContent = '● 开始录制';
+      openTake();
+      if (saved) $('status').textContent = '录制已保存。点击标记回看，或再唱一遍对比。';
+      if (!chunks.length) $('status').textContent = '没有取得有效录音。';
+    };
+    video.pause();
+    video.removeAttribute('src');
+    video.srcObject = stream;
+    video.muted = true;
+    video.play().catch(() => {});
+    active = take;
+    $('placeholder').hidden = take.video;
+    $('placeholder').textContent = '仅录音';
+    $('flags').replaceChildren();
+    showLyrics(take);
+    if (take.video) {
+      trackers ??= loadTrackers().catch(() => { trackers = null; });
+      trackers.then(() => {
+        if (active === take && (!face || !pose)) $('status').textContent = '部分动作模型未加载，音准和录像仍可使用。';
+      });
+    }
+    recorder.start();
+    started = performance.now();
+    watch(analyser, take);
+    $('record').disabled = false;
+    $('record').textContent = '■ 结束录制';
+    $('status').textContent = take.mode === 'phrase' ? '录制中 · 按歌词顺序，每字约一秒。' : '录制中 · 最长 90 秒';
+  } catch (error) {
+    stream?.getTracks().forEach(track => track.stop());
+    active = null;
+    lock(false);
+    $('record').disabled = false;
+    $('status').textContent = '无法开始录制（' + error.name + '）。请检查 Windows 设备权限，或关闭摄像头重试。';
+  }
+};
+
+async function openTake() {
+  video.srcObject = null;
+  if (!current) {
+    video.removeAttribute('src');
+    video.load();
+    $('placeholder').hidden = false;
+    $('placeholder').textContent = '开始录制后显示人像和动作关键点';
+    $('seek').max = 0;
+    $('flags').replaceChildren();
+    updateSetup();
+    return;
+  }
+  const take = current;
+  video.pause();
+  video.removeAttribute('src');
+  video.muted = false;
+  $('placeholder').hidden = take.video;
+  $('placeholder').textContent = '仅录音';
+  $('seek').max = take.duration;
+  $('seek').value = 0;
+  showLyrics(take);
+  showFlags(take);
+  paint(take, 0);
+  if (!take.url) {
+    try {
+      const bytes = await recordingStore.audio(take.id);
+      if (current !== take || working) return;
+      take.url = URL.createObjectURL(new Blob([bytes], { type: take.mimeType }));
+    } catch {
+      if (current === take) $('status').textContent = '这段录制的音视频无法读取。';
+      return;
+    }
+  }
+  video.src = take.url;
+}
+
+function seek(time) {
+  if (!current || working) return;
+  video.currentTime = Math.min(time, current.duration);
+  paint(current, video.currentTime);
+}
+$('seek').oninput = event => seek(Number(event.target.value));
+$('play').onclick = async () => {
+  if (!video.paused) return video.pause();
+  try {
+    audio ??= new AudioContext();
+    if (!playbackGain) {
+      playbackGain = audio.createGain();
+      audio.createMediaElementSource(video).connect(playbackGain).connect(audio.destination);
+    }
+    applyVolume();
+    await audio.resume();
+    await video.play();
+  } catch {
+    $('status').textContent = '无法播放这段录制。';
+  }
+};
+video.onplay = video.onpause = video.onended = () => {
+  const playing = !video.paused && !video.ended && !working;
+  $('play').classList.toggle('playing', playing);
+  const label = playing ? '暂停' : '播放';
+  $('play').setAttribute('aria-label', label);
+  $('play').title = label;
+};
+video.ontimeupdate = () => { if (current && !working) paint(current, video.currentTime); };
+$('swap').onclick = () => {
+  [current, previous] = [previous, current];
+  openTake();
+  $('status').textContent = '已切换录制版本。灰线显示另一遍的音高。';
+};
+function renderTakeList() {
+  const list = $('takeList');
+  list.replaceChildren();
+  if (!takes.length) {
+    list.textContent = '还没有录制副本。';
+    return;
+  }
+  for (const take of [...takes].reverse()) {
+    const row = document.createElement('article');
+    const details = document.createElement('div');
+    const title = document.createElement('h3');
+    title.textContent = '录制 ' + take.number + (take === current ? ' · 当前回放' : '');
+    const meta = document.createElement('p');
+    meta.textContent = [
+      new Date(take.recordedAt).toLocaleString('zh-CN', { hour12: false }),
+      take.duration.toFixed(1) + ' 秒', takeModes[take.mode], take.video ? '视频' : '录音',
+      ...(take.saved ? [] : ['尚未保存到本机'])
+    ].join(' · ');
+    details.append(title, meta);
+    row.append(details);
+    const actions = document.createElement('div');
+    actions.className = 'controls';
+    makeButton('回看', () => {
+      if (current !== take) {
+        previous = current;
+        current = take;
+        lock(false);
+        openTake();
+      }
+      $('library').close();
+    }, actions).setAttribute('aria-label', '回看录制 ' + take.number);
+    makeButton('删除', () => deleteTake(take), actions)
+      .setAttribute('aria-label', '删除录制 ' + take.number);
+    row.append(actions);
+    list.append(row);
+  }
+}
+
+async function deleteTake(take) {
+  if (!window.confirm('删除录制 ' + take.number + '？删除后无法恢复。')) return;
+  const buttons = $('takeList').querySelectorAll('button');
+  buttons.forEach(button => { button.disabled = true; });
+  try {
+    if (take.saved) await recordingStore.remove(take.id);
+  } catch {
+    buttons.forEach(button => { button.disabled = false; });
+    $('status').textContent = '这段录制未能删除，请稍后重试。';
+    return;
+  }
+  const selected = take === current;
+  if (selected) video.pause();
+  takes.splice(takes.indexOf(take), 1);
+  if (take.url) URL.revokeObjectURL(take.url);
+  if (selected) current = takes.at(-1) ?? null;
+  if (selected || previous === take) previous = takes.findLast(item => item !== current) ?? null;
+  lock(false);
+  if (selected) openTake();
+  else paint(current, video.currentTime);
+  renderTakeList();
+  $('status').textContent = '已删除录制 ' + take.number + '。';
+}
+
+$('takeLibrary').onclick = () => {
+  video.pause();
+  renderTakeList();
+  $('library').showModal();
+};
+$('feedback').onclick = () => {
+  if (!current || working) return;
+  video.pause();
+  const container = $('findings');
+  container.replaceChildren();
+  const findings = practiceFeedback(current, previous);
+  if (!findings.length) container.textContent = '这段没有检出稳定的人声音高。可以在安静处录一个短长音再看。';
+  for (const { time, title, advice } of findings) {
+    const article = document.createElement('article');
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    const description = document.createElement('p');
+    description.textContent = advice;
+    article.append(heading, description);
+    makeButton(time.toFixed(1) + ' 秒 · 定位回看', () => {
+      $('review').close();
+      seek(time);
+    }, article);
+    container.append(article);
+  }
+  $('review').showModal();
+};
+
+function showFlags(take) {
+  $('flags').replaceChildren();
+  let group = null;
+  function addFlag() {
+    if (group?.count >= 6) {
+      const label = group.time.toFixed(1) + ' 秒 · ' + group.label;
+      makeButton(label, () => seek(groupStart), $('flags'));
+      const groupStart = group.time;
+    }
+  }
+  const headBaseline = take.frames.filter(frame => frame.time < 1 && frame.motion?.headAngle != null)
+    .map(frame => frame.motion.headAngle).sort((a, b) => a - b);
+  const baseline = headBaseline[Math.floor(headBaseline.length / 2)];
+  for (const frame of take.frames) {
+    const target = targetAt(take, frame.time);
+    const cents = frame.hz && target !== null ? (midi(frame.hz) - target) * 100 : 0;
+    const changed = frame.motion?.headAngle != null && Math.abs(frame.motion.headAngle - baseline) > 12;
+    const label = Math.abs(cents) >= 45 ? noteName(target) + (cents > 0 ? ' 持续偏高' : ' 持续偏低')
+      : changed ? '头部俯仰变化' : '';
+    if (group?.label === label && label) group.count++;
+    else {
+      addFlag();
+      group = label ? { label, count: 1, time: frame.time } : null;
+    }
+  }
+  addFlag();
+  if (!$('flags').children.length) {
+    $('flags').textContent = take.frames.some(frame => frame.hz)
+      ? '这一遍没有持续偏离或明显头部变化标记。' : '没有检测到稳定人声。';
+  }
+}
+
+function canvas(id) {
+  const element = $(id);
+  const context = element.getContext('2d');
+  context.clearRect(0, 0, element.width, element.height);
+  return [context, element.width, element.height];
+}
+
+function plotCanvas(id) {
+  const element = $(id);
+  const { width, height } = element.getBoundingClientRect();
+  const scale = window.devicePixelRatio || 1;
+  const pixelsWide = Math.round(width * scale);
+  const pixelsHigh = Math.round(height * scale);
+  if (element.width !== pixelsWide) element.width = pixelsWide;
+  if (element.height !== pixelsHigh) element.height = pixelsHigh;
+  const context = element.getContext('2d');
+  context.setTransform(scale, 0, 0, scale, 0, 0);
+  context.clearRect(0, 0, width, height);
+  return [context, width, height];
+}
+
+function trace(context, points, color, dashed = false) {
+  context.strokeStyle = color;
+  context.lineWidth = 2;
+  context.setLineDash(dashed ? [6, 5] : []);
+  context.beginPath();
+  let connected = false;
+  for (const point of points) {
+    if (point) {
+      if (connected) context.lineTo(...point);
+      else context.moveTo(...point);
+    }
+    connected = Boolean(point);
+  }
+  context.stroke();
+  context.setLineDash([]);
+}
+
+function chart(take, time, axisCenter) {
+  const [ctx, width, height] = plotCanvas('chart');
+  const other = active ? current : previous;
+  const comparison = other?.mode === take.mode ? other : null;
+  const live = active === take;
+  const end = live ? Math.max(5, time) : Math.max(5, take.duration ?? 0, comparison?.duration ?? 0);
+  const start = live ? Math.max(0, end - 12) : 0;
+  const span = end - start;
+  const free = take.mode === 'free';
+  const center = axisCenter ?? 61;
+  const notes = free ? [center - 6, center + 6] : [take.root - 5, take.root + 7];
+  if (!free) {
+    for (const item of [take, comparison]) for (const frame of item?.frames ?? []) {
+      if (!frame.hz || frame.time < start || frame.time > end) continue;
+      const note = midi(frame.hz);
+      notes[0] = Math.min(notes[0], note - 1);
+      notes[1] = Math.max(notes[1], note + 1);
+    }
+  }
+  const x = t => 40 + (t - start) / span * (width - 57);
+  const y = n => 7 + (notes[1] - n) / (notes[1] - notes[0]) * (height - 27);
+  ctx.font = free ? Math.min(13, Math.max(8, Math.floor((height - 27) / 12))) + 'px sans-serif' : '13px sans-serif';
+  const noteStep = free ? 1 : Math.max(1, Math.ceil((notes[1] - notes[0]) / Math.max(1, (height - 27) / 21)));
+  for (let n = Math.ceil(notes[0] / noteStep) * noteStep; n <= notes[1]; n += noteStep) {
+    ctx.fillStyle = '#a2b3ae';
+    ctx.fillText(noteName(n), 2, y(n) + 4);
+    trace(ctx, [[40, y(n)], [width, y(n)]], '#303c39');
+  }
+  if (take.mode === 'note') trace(ctx, [[x(start), y(take.root)], [x(end), y(take.root)]], '#d5b773', true);
+  if (take.mode === 'phrase') phrase.forEach((interval, i) => {
+    if (i + 1 > start) trace(ctx, [[x(Math.max(i, start)), y(take.root + interval)],
+      [x(Math.min(i + 1, end)), y(take.root + interval)]], '#d5b773', true);
+  });
+  const line = item => item?.frames.filter(frame => frame.time >= start && frame.time <= end)
+    .map(frame => frame.hz ? [x(frame.time), y(midi(frame.hz))] : null) ?? [];
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(40, 5, width - 40, height - 22);
+  ctx.clip();
+  trace(ctx, line(comparison), '#879695');
+  trace(ctx, line(take), '#82e2be');
+  trace(ctx, [[x(time), 5], [x(time), height - 17]], '#a2b3ae');
+  const latest = live ? take.frames.at(-1) : null;
+  if (latest?.hz) {
+    ctx.beginPath();
+    ctx.arc(x(latest.time), y(midi(latest.hz)), 3, 0, 2 * Math.PI);
+    ctx.fillStyle = '#82e2be';
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.font = '13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#a2b3ae';
+  for (let i = 0; i <= 5; i++) {
+    const tick = start + i * span / 5;
+    ctx.fillText(tick.toFixed(0) + 's', x(tick), height - 2);
+  }
+  ctx.textAlign = 'start';
+  $('chart').onclick = event => {
+    seek(Math.max(0, start + (event.offsetX - 40) / (width - 57) * span));
+  };
+}
+
+function drawTract(motion) {
+  const [ctx, , height] = canvas('tract');
+  const tracked = motion?.ratio != null;
+  const opening = Math.min(38, (motion?.ratio ?? 0) * 110);
+  const jawDrop = Math.max(-7, Math.min(26, (motion?.jawShift ?? 0) * 90));
+  const moving = tracked ? '#82e2be' : '#a2b3ae';
+  $('tractStatus').textContent = tracked ? '相对开口 ' + Math.round(motion.ratio * 100) + '%' : '等待人像';
+  ctx.save();
+  ctx.translate(0, (height - 330) / 2);
+
+  function shape(outline, stroke, fill) {
+    const path = new Path2D(outline);
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill(path);
+    }
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.7;
+    ctx.stroke(path);
+  }
+
+  shape('M97 313 C102 267 80 236 78 198 C72 164 69 122 77 89 C84 54 115 28 155 24 C200 19 238 39 247 72 L252 94 Q255 105 275 120 Q279 125 265 130 L254 131 Q252 141 261 150 Q270 155 263 164', '#9caeab');
+  shape('M177 312 Q193 278 217 244', '#9caeab');
+  shape('M147 133 Q166 101 204 102 Q224 102 249 122 Q234 134 206 133 L166 143 Z', '#6f928d', '#233b38');
+  shape('M166 127 Q194 113 226 119 M177 134 Q201 124 229 126 M204 105 Q212 110 226 111', '#739e94');
+  shape('M147 133 Q144 159 145 184 Q147 206 140 224 Q133 245 137 271 L139 312 L168 312 L167 275 Q158 250 169 227 Q185 209 201 198 Q219 184 232 168 L252 163 Q226 148 195 152 Q171 151 161 158 L165 143 Z', '#5c8a87', '#203937');
+  shape('M245 158 Q224 147 194 150 Q171 151 161 158 Q153 162 153 174 Q146 175 144 167', '#d5b773');
+  shape('M247 159 L245 170 Q238 174 232 170 L234 155', '#cbd7cf', '#b0beb2');
+  shape('M264 164 Q255 158 245 160 L250 166 Q258 167 264 164 Z', moving, '#395e55');
+  const lipY = 171 + opening;
+  const chinY = 214 + jawDrop + opening * .54;
+  shape('M264 ' + lipY + ' Q261 ' + (lipY + 16) + ' 244 ' + (chinY - 9)
+    + ' Q224 ' + chinY + ' 217 ' + (chinY + 30), moving);
+  shape('M264 ' + lipY + ' Q252 ' + (lipY - 5) + ' 241 ' + (lipY + 2)
+    + ' Q251 ' + (lipY + 9) + ' 264 ' + lipY + ' Z', moving, '#395e55');
+  shape('M241 ' + (lipY + 2) + ' L234 ' + (lipY - 7) + ' Q228 ' + (lipY - 6)
+    + ' 230 ' + (lipY + 3) + ' L240 ' + (lipY + 8), moving, '#677f76');
+  shape('M237 ' + (lipY + 10) + ' Q220 ' + (chinY + 1) + ' 197 ' + (chinY - 2)
+    + ' Q180 ' + (chinY - 5) + ' 171 ' + (chinY - 19), moving);
+  shape('M167 222 Q171 191 188 183 Q206 173 225 184 Q210 198 193 206 Q181 213 171 230 Z', '#b98975', '#63443d');
+  shape('M164 240 Q151 235 157 219 Q163 224 167 232 M139 266 L152 270 L165 266', '#d5b773');
+  shape('M141 281 L164 281 M141 290 L166 290 M142 299 L166 299', '#5c8a87');
+  ctx.font = '14px sans-serif';
+  function label(name, x, y, endX, endY, color = '#b2c1bb') {
+    trace(ctx, [[endX, endY], [x - 9, y - 4], [x - 3, y - 4]], color);
+    ctx.fillStyle = color;
+    ctx.fillText(name, x, y);
+  }
+  label('鼻腔', 312, 103, 215, 112);
+  label('硬腭', 312, 140, 224, 151);
+  label('唇口', 312, 170 + opening * .45, 269, (164 + lipY) / 2, moving);
+  label('下颌', 312, chinY + 16, 242, chinY - 5, moving);
+  label('软腭', 18, 177, 151, 166, '#d5b773');
+  label('咽腔', 18, 217, 143, 206);
+  label('舌', 312, 199 + opening * .48, 204, 189, '#d4a38d');
+  label('声带', 18, 270, 148, 268, '#d5b773');
+  label('气管', 312, 304, 165, 292);
+  ctx.restore();
+}
+
+function visuals(frame, take) {
+  const motion = frame?.motion;
+  const [overlay] = canvas('overlay');
+  const box = $('overlay').getBoundingClientRect();
+  if (box.width && box.height) {
+    const layer = $('overlay');
+    if (layer.width !== Math.round(box.width) || layer.height !== Math.round(box.height)) {
+      layer.width = Math.round(box.width);
+      layer.height = Math.round(box.height);
+    }
+    const ratio = video.videoWidth / video.videoHeight || 4 / 3;
+    const fit = Math.max(box.width, box.height * ratio);
+    const tall = fit / ratio;
+    overlay.fillStyle = '#82e2be';
+    motion?.contours.forEach(({ points, group, dashed }) => trace(overlay, points.map(point => [
+      (box.width - fit) / 2 + point.x * fit, (box.height - tall) / 2 + point.y * tall
+    ]), contourColors[group], dashed));
+  }
+  $('motion').textContent = motion
+    ? [motion.ratio == null ? '未检测到完整面部' : '相对开口 ' + Math.round(motion.ratio * 100) + '%',
+      motion.headAngle == null ? '' : '头部俯仰 ' + Math.round(motion.headAngle) + '°',
+      motion.contours.some(line => line.group === 'posture') ? '已追踪双肩' : '请让双肩入镜'].filter(Boolean).join('　')
+    : take.video === false ? '仅录音' : '等待画面关键点';
+  drawTract(motion);
+  const [spectrum, width, height] = plotCanvas('spectrum');
+  spectrum.font = '12px sans-serif';
+  spectrum.fillStyle = '#a2b3ae';
+  for (let i = 0; i <= 5; i++) {
+    const x = 9 + i * (width - 43) / 5;
+    trace(spectrum, [[x, 4], [x, height - 18]], '#35423f');
+    spectrum.fillText(i + ' kHz', x, height - 3);
+  }
+  trace(spectrum, frame?.spectrum.map((value, index) => [
+    9 + index / 200 * (width - 43), (height - 20) * (1 - value / 255)
+  ]) ?? [], '#82e2be');
+}
+
+function paint(recording, time) {
+  const take = recording ?? { ...setup(), frames: [] };
+  const frame = active ? take.frames.at(-1) : take.frames.find(item => Math.abs(item.time - time) < frameStep);
+  const target = targetAt(take, time);
+  const free = take.mode === 'free';
+  $('targetLegend').hidden = free;
+  $('tuner').hidden = !free;
+  $('reading').hidden = free;
+  const actual = frame?.hz ? Math.round(midi(frame.hz)) : null;
+  const cents = actual !== null && target !== null ? Math.round((midi(frame.hz) - target) * 100) : null;
+  $('reading').textContent = (actual === null ? '等待发声' : noteName(actual) + ' · ' + frame.hz.toFixed(1) + ' Hz'
+    + (cents === null ? '' : ' · ' + (Math.abs(cents) <= 15 ? '接近目标' : cents > 0 ? '偏高' : '偏低') + ' ' + Math.abs(cents) + ' 音分'));
+  if (free) {
+    const noteCents = actual === null ? 0 : Math.round((midi(frame.hz) - actual) * 100);
+    const signed = noteCents > 0 ? '+' + noteCents : String(noteCents);
+    const unit = signed + ' 音分';
+    $('tunerNote').textContent = actual === null ? '—' : noteName(actual);
+    $('tunerHz').textContent = actual === null ? '等待发声' : frame.hz.toFixed(1) + ' Hz';
+    $('tunerCents').textContent = actual === null ? '' : unit;
+    $('tunerNeedle').hidden = actual === null;
+    $('tunerNeedle').style.left = (noteCents + 50) + '%';
+    $('tunerMeter').setAttribute('aria-valuenow', noteCents);
+    $('tunerMeter').setAttribute('aria-valuetext', actual === null ? '等待发声' : noteName(actual) + '，' + unit);
+  }
+  $('time').textContent = time.toFixed(1) + ' 秒';
+  if (!active) $('seek').value = time;
+  for (const key of $('keyboard').children) {
+    key.classList.toggle('target', Number(key.dataset.note) === target);
+    key.classList.toggle('actual', Number(key.dataset.note) === actual);
+  }
+  Array.from($('lyrics').children).forEach((word, i) => word.classList.toggle('active', i === Math.floor(time)));
+  chart(take, time, frame?.axisCenter);
+  visuals(frame, take);
+}
+updateSetup();
+async function restoreTakes() {
+  lock(true);
+  $('record').disabled = true;
+  try {
+    const saved = (await recordingStore.list()).map(take => ({ ...take, saved: true }));
+    takes.push(...saved);
+    takeNumber = saved.reduce((max, take) => Math.max(max, take.number), 0);
+    current = takes.at(-1) ?? null;
+    previous = takes.at(-2) ?? null;
+  } catch {
+    $('status').textContent = '无法读取本机录制副本。';
+  } finally {
+    lock(false);
+    $('record').disabled = false;
+  }
+  if (current) openTake();
+}
+restoreTakes();
+const plotResize = new ResizeObserver(() => paint(active ?? current,
+  active ? active.frames.at(-1)?.time ?? 0 : current ? video.currentTime : 0));
+plotResize.observe($('chart'));
+plotResize.observe($('spectrum'));
