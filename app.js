@@ -686,15 +686,18 @@ function visuals(frame, take) {
     : take.video === false ? '仅录音' : '等待画面关键点';
   drawTract(motion);
   const [spectrum, width, height] = plotCanvas('spectrum');
-  spectrum.font = '12px sans-serif';
+  const narrow = width < 170;
+  const ticks = narrow ? 2 : 5;
+  const plotWidth = width - (narrow ? 34 : 43);
+  spectrum.font = (narrow ? 9 : 12) + 'px sans-serif';
   spectrum.fillStyle = '#a2b3ae';
-  for (let i = 0; i <= 5; i++) {
-    const x = 9 + i * (width - 43) / 5;
+  for (let i = 0; i <= ticks; i++) {
+    const x = 9 + i * plotWidth / ticks;
     trace(spectrum, [[x, 4], [x, height - 18]], '#35423f');
-    spectrum.fillText(i + ' kHz', x, height - 3);
+    spectrum.fillText(i * 5 / ticks + (narrow ? '' : ' kHz'), x, height - 3);
   }
   trace(spectrum, frame?.spectrum.map((value, index) => [
-    9 + index / 200 * (width - 43), (height - 20) * (1 - value / 255)
+    9 + index / 200 * plotWidth, (height - 20) * (1 - value / 255)
   ]) ?? [], '#82e2be');
 }
 

@@ -1,5 +1,27 @@
 (() => {
   if (window.recordingStore) return;
+  document.documentElement.classList.add('browser-app');
+  const fullscreen = document.getElementById('fullscreen');
+  if (document.fullscreenEnabled) {
+    fullscreen.hidden = false;
+    fullscreen.onclick = async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch {
+        document.getElementById('status').textContent = '浏览器未能进入全屏。桌面浏览器可用 F11 全屏。';
+      }
+    };
+    document.addEventListener('fullscreenchange', () => {
+      fullscreen.textContent = document.fullscreenElement ? '退出全屏' : '全屏';
+      fullscreen.title = document.fullscreenElement ? '按 Esc 退出全屏' : '';
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && document.fullscreenElement && !document.querySelector('dialog[open]')) {
+        document.exitFullscreen().catch(() => {});
+      }
+    });
+  }
 
   let database;
   function openDatabase() {
