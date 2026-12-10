@@ -10,7 +10,7 @@ Windows 64 位桌面练唱 App。唱歌时实时显示音名、频率、音分�
 
 ## 下载 Windows 测试版
 
-[下载 Windows 64 位便携包](https://github.com/lambily555/vocal-practice-workbench/releases/download/v0.1.0-test.1/VocalPractice-Windows-x64-test.zip)
+[下载 Windows 64 位便携包](https://github.com/lambily555/vocal-practice-workbench/releases/download/v0.1.0-test.2/VocalPractice-Windows-x64-test.zip)
 
 完整解压到可写目录，双击「启动练唱.cmd」。第一次启动会创建桌面快捷方式。录制时可按需开启摄像头，请允许 Windows 的麦克风和摄像头权限。
 
