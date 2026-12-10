@@ -17,7 +17,14 @@ const tar = path.join(system, 'System32', 'tar.exe');
 
 function unpack(file, folder) {
   mkdirSync(folder, { recursive: true });
-  execFileSync(tar, ['-xf', path.resolve(file), '-C', folder]);
+  if (path.extname(file) === '.zip') {
+    execFileSync('pwsh', ['-NoProfile', '-Command',
+      '[IO.Compression.ZipFile]::ExtractToDirectory($env:PRACTICE_UPGRADE_ZIP, $env:PRACTICE_UPGRADE_FOLDER, $true)'], {
+      env: { ...process.env, PRACTICE_UPGRADE_ZIP: path.resolve(file), PRACTICE_UPGRADE_FOLDER: folder }
+    });
+  } else {
+    execFileSync(tar, ['-xf', path.resolve(file), '-C', folder]);
+  }
 }
 
 async function browser(port, url) {
