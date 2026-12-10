@@ -25,9 +25,14 @@ Copy-Item -LiteralPath $Runtime -Destination (Join-Path $stage 'electron') -Recu
 '@ | Set-Content -LiteralPath (Join-Path $stage '使用说明.txt') -Encoding utf8
 
 $zip = Join-Path $OutputDirectory 'VocalPractice-Windows-x64-test.zip'
-tar.exe -a -cf $zip -C $OutputDirectory VocalPractice
-if ($LASTEXITCODE -ne 0) { throw 'Could not create the Windows archive' }
-$entries = tar.exe -tf $zip
-if ($LASTEXITCODE -ne 0 -or ($entries | Where-Object { $_ -match '本地数据|\.take(?:\.tmp)?$' })) {
-  throw 'The package contains recording data or could not be read'
+[IO.Compression.ZipFile]::CreateFromDirectory(
+  $stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true
+)
+$archive = [IO.Compression.ZipFile]::OpenRead($zip)
+try {
+  if ($archive.Entries.FullName | Where-Object { $_ -match '本地数据|\.take(?:\.tmp)?$' }) {
+    throw 'The package contains recording data'
+  }
+} finally {
+  $archive.Dispose()
 }
