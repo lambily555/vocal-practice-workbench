@@ -22,9 +22,10 @@
 <input id="seek" aria-label="回放位置" type="range" min="0" max="0" step=".01" value="0" disabled>
 <span id="time">0.0 秒</span></div><div id="flags"></div></section>
 </div><aside class="analysis">
-<section><h2>音准 <span id="reading">等待发声</span></h2>
-<div class="controls"><label>练习 <select id="mode"><option value="free">自由清唱</option><option value="note">单音练习</option><option value="phrase">短句练习</option></select></label>
-<label id="targetLabel">目标音 / 调 <select id="target"></select></label><button id="listen">试听</button></div>
+<section><h2>音准 <span class="audio-metrics"><span id="reading" hidden></span><span title="麦克风信号相对数字满刻度的均方根电平">RMS <strong id="inputRms">—</strong> dBFS</span></span></h2>
+<div class="controls pitch-controls"><label>练习 <select id="mode"><option value="free">自由清唱</option><option value="note">单音练习</option><option value="phrase">短句练习</option></select></label>
+<label id="targetLabel">目标音 / 调 <select id="target"></select></label><button id="listen">试听</button>
+<button id="tapTempo" title="随节拍连续点击，从点拍间隔计算 BPM">点拍 BPM</button></div>
 <div id="tuner" class="tuner">
   <div class="tuner-reading"><strong id="tunerNote">—</strong><span id="tunerHz">等待发声</span><span id="tunerCents"></span></div>
   <div id="tunerMeter" class="tuner-meter" role="meter" aria-label="相对最近半音的音分" aria-valuemin="-50" aria-valuemax="50" aria-valuenow="0" aria-valuetext="等待发声"><i id="tunerNeedle" hidden></i></div>

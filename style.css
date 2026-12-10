@@ -47,6 +47,10 @@ dialog header,dialog h2{margin:0}
 .tuner-meter::before{content:"";position:absolute;left:50%;height:100%;width:1px;background:#c4d5ce}
 #tunerNeedle{position:absolute;top:-2px;height:13px;width:3px;border-radius:2px;transform:translateX(-50%);background:var(--mint)}
 .tuner-scale{display:flex;justify-content:space-between;margin-top:3px}
+.audio-metrics{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:3px 9px;font-variant-numeric:tabular-nums}
+.audio-metrics strong{color:var(--mint)}
+.pitch-controls{gap:6px}
+#tapTempo{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums}
 .transport{display:flex;align-items:center;gap:8px}
 .transport #seek{flex:1;min-width:0;margin:0}
 .transport #time{white-space:nowrap;min-width:5ch;text-align:right;font-variant-numeric:tabular-nums}

@@ -10,6 +10,17 @@ let takeNumber = 0;
 const takeModes = { free: '自由清唱', note: '单音练习', phrase: '短句练习' };
 let face, pose, trackers;
 let working = false;
+const taps = [];
+function tapTempo(now) {
+  const interval = now - (taps.at(-1) ?? now);
+  if (interval > 2000) taps.length = 0;
+  else if (taps.length && interval < 250) return;
+  taps.push(now);
+  if (taps.length > 5) taps.shift();
+  const bpm = taps.length >= 3 ? Math.round(60000 * (taps.length - 1) / (now - taps[0])) : null;
+  $('tapTempo').textContent = bpm === null ? '继续点拍' : bpm + ' BPM · 点拍';
+}
+$('tapTempo').onclick = () => tapTempo(performance.now());
 const savedVolume = Number(localStorage.getItem('playbackVolume') ?? 100);
 $('appVolume').value = Number.isFinite(savedVolume) ? savedVolume : 100;
 
@@ -185,7 +196,8 @@ function watch(analyser, take) {
     }
     const spectrum = Array.from({ length: 200 }, (_, i) =>
       bins[Math.round(i * 25 * analyser.fftSize / audio.sampleRate)]);
-    take.frames.push({ time, hz, motion, spectrum, axisCenter: followPitch(take, hz) });
+    const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
+    take.frames.push({ time, hz, motion, spectrum, rms, axisCenter: followPitch(take, hz) });
     paint(take, time);
   }, frameStep * 1000);
 }
@@ -607,7 +619,7 @@ function drawTract(motion) {
   const opening = Math.min(38, (motion?.ratio ?? 0) * 110);
   const jawDrop = Math.max(-7, Math.min(26, (motion?.jawShift ?? 0) * 90));
   const moving = tracked ? '#82e2be' : '#a2b3ae';
-  $('tractStatus').textContent = tracked ? '相对开口 ' + Math.round(motion.ratio * 100) + '%' : '等待人像';
+  $('tractStatus').textContent = tracked ? '相对唇开度 ' + Math.round(motion.ratio * 100) + '%' : '等待人像';
   ctx.save();
   ctx.translate(0, (height - 330) / 2);
 
@@ -680,7 +692,7 @@ function visuals(frame, take) {
     ]), contourColors[group], dashed));
   }
   $('motion').textContent = motion
-    ? [motion.ratio == null ? '未检测到完整面部' : '相对开口 ' + Math.round(motion.ratio * 100) + '%',
+    ? [motion.ratio == null ? '未检测到完整面部' : '',
       motion.headAngle == null ? '' : '头部俯仰 ' + Math.round(motion.headAngle) + '°',
       motion.contours.some(line => line.group === 'posture') ? '已追踪双肩' : '请让双肩入镜'].filter(Boolean).join('　')
     : take.video === false ? '仅录音' : '等待画面关键点';
@@ -710,6 +722,7 @@ function paint(recording, time) {
   $('tuner').hidden = !free;
   $('reading').hidden = free;
   const actual = frame?.hz ? Math.round(midi(frame.hz)) : null;
+  $('inputRms').textContent = frame?.rms == null ? '—' : frame.rms === 0 ? '−∞' : (20 * Math.log10(frame.rms)).toFixed(1);
   const cents = actual !== null && target !== null ? Math.round((midi(frame.hz) - target) * 100) : null;
   $('reading').textContent = (actual === null ? '等待发声' : noteName(actual) + ' · ' + frame.hz.toFixed(1) + ' Hz'
     + (cents === null ? '' : ' · ' + (Math.abs(cents) <= 15 ? '接近目标' : cents > 0 ? '偏高' : '偏低') + ' ' + Math.abs(cents) + ' 音分'));
