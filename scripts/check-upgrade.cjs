@@ -1,0 +1,218 @@
+const assert = require('node:assert/strict');
+const { execFileSync, spawn } = require('node:child_process');
+const { createReadStream, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { createServer } = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { promisify } = require('node:util');
+const { setTimeout: wait } = require('node:timers/promises');
+
+const [baseline, oldZip, candidateZip] = process.argv.slice(2);
+assert(baseline && oldZip && candidateZip, 'Expected the previous release tag and both ZIP paths');
+const root = path.resolve(__dirname, '..');
+const work = mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'vocal-upgrade-'));
+const system = process.env.SystemRoot || 'C:\\Windows';
+const tar = path.join(system, 'System32', 'tar.exe');
+
+function unpack(file, folder) {
+  mkdirSync(folder, { recursive: true });
+  execFileSync(tar, ['-xf', path.resolve(file), '-C', folder]);
+}
+
+async function browser(port, url) {
+  for (let i = 0; i < 80; i++) {
+    const pages = await fetch('http://127.0.0.1:' + port + '/json/list').then(r => r.json()).catch(() => []);
+    const page = pages.find(item => item.url === url);
+    if (page) return page.webSocketDebuggerUrl;
+    await wait(200);
+  }
+  throw Error('Could not connect to ' + url);
+}
+
+async function connect(url) {
+  const socket = new WebSocket(url);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+  let sequence = 0;
+  function call(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      socket.onmessage = event => {
+        const reply = JSON.parse(event.data);
+        if (reply.id !== id) return;
+        const failure = reply.error ?? reply.result?.exceptionDetails;
+        if (failure) reject(Error(JSON.stringify(failure)));
+        else resolve(reply.result);
+      };
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  return { call, close: () => socket.close() };
+}
+
+async function check(address, expected) {
+  const connection = await connect(address);
+  const evaluate = async expression => (await connection.call('Runtime.evaluate', {
+    expression, awaitPromise: true, returnByValue: true, userGesture: true
+  })).result.value;
+  try {
+    for (let i = 0; i < 80; i++) {
+      if (await evaluate("Boolean(window.recordingStore && document.getElementById('record')?.disabled === false)")) break;
+      await wait(125);
+    }
+    return await evaluate(`(${exercise})(${JSON.stringify(expected ?? null)})`);
+  } finally {
+    connection.close();
+  }
+}
+
+async function exercise(expected) {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const control = id => document.getElementById(id);
+  if (!expected) {
+    if ((await recordingStore.list()).length) throw Error('Test data folder was not empty');
+    const input = new AudioContext();
+    await input.resume();
+    const capture = input.createMediaStreamDestination();
+    const tone = input.createOscillator();
+    const gain = input.createGain();
+    tone.frequency.value = 440;
+    gain.gain.value = .05;
+    tone.connect(gain).connect(capture);
+    tone.start();
+    navigator.mediaDevices.getUserMedia = async () => capture.stream;
+    control('camera').checked = false;
+    control('record').click();
+    for (let i = 0; i < 50 && !active; i++) await wait(100);
+    if (!active) throw Error(control('status').textContent);
+    await wait(1400);
+    control('record').click();
+    for (let i = 0; i < 50 && working; i++) await wait(100);
+    await input.close();
+    if (!current?.saved) throw Error(control('status').textContent);
+  }
+  const rows = await recordingStore.list();
+  if (rows.length !== 1) throw Error('Expected one recording, got ' + rows.length);
+  const item = rows[0];
+  const bytes = await recordingStore.audio(item.id);
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  const result = { id: item.id, digest, bytes: bytes.byteLength, frames: item.frames.length };
+  if (result.bytes < 100 || result.frames < 5) throw Error('Recording is incomplete');
+  if (expected) {
+    if (JSON.stringify(result) !== JSON.stringify(expected)) throw Error('Recording changed during upgrade');
+    control('takeLibrary').click();
+    if (!control('library').open || !control('takeList').textContent.includes('录制 ' + item.number)) {
+      throw Error('Recording missing from the library');
+    }
+    control('library').close();
+    for (let i = 0; i < 50 && (!video.src || video.readyState < 2); i++) await wait(100);
+    control('appVolume').value = 0;
+    control('appVolume').oninput();
+    await control('play').onclick();
+    for (let i = 0; i < 25 && video.currentTime < .15; i++) await wait(100);
+    if (video.currentTime < .15) throw Error('Recording could not be played after upgrade');
+    video.pause();
+  }
+  return result;
+}
+
+async function launch(executable, args, port, url, expected) {
+  const app = spawn(executable, ['--remote-debugging-port=' + port, ...args], {
+    windowsHide: true, stdio: 'ignore'
+  });
+  let spawnError;
+  app.on('error', error => { spawnError = error; });
+  const ended = new Promise(resolve => app.once('close', resolve));
+  try {
+    return await check(await browser(port, url), expected);
+  } catch (error) {
+    throw spawnError ?? error;
+  } finally {
+    if (app.exitCode === null && !spawnError) {
+      try {
+        const info = await fetch('http://127.0.0.1:' + port + '/json/version').then(r => r.json());
+        const connection = await connect(info.webSocketDebuggerUrl);
+        await Promise.race([connection.call('Browser.close'), wait(1000)]);
+        connection.close();
+      } catch {}
+      await Promise.race([ended, wait(2000)]);
+      if (app.exitCode === null) app.kill();
+    }
+    await ended;
+  }
+}
+
+async function desktop() {
+  const candidate = path.join(work, 'candidate');
+  unpack(candidateZip, candidate);
+  const appFiles = ['main.cjs', 'preload.cjs', 'take-store.cjs', 'index.html', 'style.css',
+    'app.js', 'pitch.js', 'review.js', 'web-store.js', '练唱工作台.ico'];
+  const modelFiles = readdirSync(path.join(root, 'models'), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile()).map(entry => path.relative(root, path.join(entry.parentPath, entry.name)));
+  const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+  for (const file of [...appFiles, ...modelFiles]) {
+    assert.equal(hash(path.join(candidate, 'VocalPractice', 'app', file)), hash(path.join(root, file)), file);
+  }
+  console.log('Windows: every application and model file matches the release commit.');
+  const install = path.join(work, 'installed');
+  const bundle = path.join(install, 'VocalPractice');
+  const executable = path.join(bundle, 'electron', 'electron.exe');
+  const args = [path.join(bundle, 'app', 'main.cjs')];
+  unpack(oldZip, install);
+  const old = await launch(executable, args, 9324, 'studio://local/index.html');
+  unpack(candidateZip, install);
+  await launch(executable, args, 9324, 'studio://local/index.html', old);
+  console.log('Windows: recording retained with identical bytes and playable after in-place upgrade.');
+}
+
+async function web() {
+  const archive = path.join(work, 'old-web.tar');
+  const previous = path.join(work, 'old-web');
+  execFileSync('git', ['archive', '-o', archive, baseline], { cwd: root });
+  unpack(archive, previous);
+  const chrome = process.env.CHROME_PATH || path.join(process.env.ProgramFiles || 'C:\\Program Files',
+    'Google', 'Chrome', 'Application', 'chrome.exe');
+  assert(existsSync(chrome), 'Chrome is required for the browser upgrade test');
+  let source = previous;
+  const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
+  const server = createServer((request, response) => {
+    const pathname = new URL(request.url, 'http://localhost').pathname;
+    const prefix = '/vocal-practice-workbench/';
+    const file = path.resolve(source, pathname.slice(prefix.length) || 'index.html');
+    if (!pathname.startsWith(prefix) || !file.startsWith(source + path.sep)) {
+      response.writeHead(404).end();
+      return;
+    }
+    const stream = createReadStream(file);
+    stream.on('error', () => response.writeHead(404).end());
+    stream.on('open', () => {
+      response.setHeader('Content-Type', types[path.extname(file)] || 'application/octet-stream');
+      response.setHeader('Cache-Control', 'no-store');
+      stream.pipe(response);
+    });
+  });
+  await promisify(server.listen.bind(server))(0, '127.0.0.1');
+  const url = 'http://127.0.0.1:' + server.address().port + '/vocal-practice-workbench/';
+  const args = ['--headless=new', '--no-first-run', '--user-data-dir=' + path.join(work, 'chrome'), url];
+  try {
+    const old = await launch(chrome, args, 9326, url);
+    source = root;
+    await launch(chrome, args, 9326, url, old);
+    console.log('Web: recording retained with identical bytes and playable on the same origin after upgrade.');
+  } finally {
+    await promisify(server.close.bind(server))();
+  }
+}
+
+Promise.allSettled([desktop(), web()]).then(results => {
+  for (const result of results) {
+    if (result.status === 'rejected') {
+      console.error(result.reason);
+      process.exitCode = 1;
+    }
+  }
+  rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+}).catch(error => { console.error(error); process.exitCode = 1; });

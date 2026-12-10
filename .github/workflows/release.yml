@@ -1,0 +1,137 @@
+name: 发布网页版和 Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 新 Release 标签，例如 v0.1.0-test.3（仅检查时可留空）
+        type: string
+      publish:
+        description: 检查通过后发布两个版本
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: practice-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify release target and find the previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PUBLISH: ${{ inputs.publish }}
+        shell: pwsh
+        run: |
+          if ((gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) -ne $env:GITHUB_SHA) {
+            throw 'main changed since this run started'
+          }
+          if ($env:PUBLISH -eq 'true') {
+            if ($env:TAG -notmatch '^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Enter a new release tag' }
+            git rev-parse --verify --quiet "refs/tags/$env:TAG" | Out-Null
+            if ($LASTEXITCODE -eq 0) { throw 'The release tag already exists' }
+          }
+          $previous = gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName'
+          if ($LASTEXITCODE -ne 0 -or $previous -notmatch '^v[0-9A-Za-z.-]+$') { throw 'No previous release to test' }
+          "PREVIOUS_RELEASE=$previous" >> $env:GITHUB_ENV
+      - name: Build the exact Windows candidate
+        shell: pwsh
+        run: |
+          npm install --no-package-lock --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/build-windows.ps1 -Runtime node_modules/electron/dist -OutputDirectory (Join-Path $env:RUNNER_TEMP 'candidate')
+      - name: Verify old recordings survive both upgrades
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $old = Join-Path $env:RUNNER_TEMP 'previous.zip'
+          $new = Join-Path $env:RUNNER_TEMP 'candidate/VocalPractice-Windows-x64-test.zip'
+          gh release download $env:PREVIOUS_RELEASE --pattern VocalPractice-Windows-x64-test.zip --output $old
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-upgrade.cjs $env:PREVIOUS_RELEASE $old $new
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant() |
+            Set-Content -LiteralPath (Join-Path (Split-Path $new) 'sha256.txt')
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish
+        with:
+          name: verified-windows
+          path: |
+            ${{ runner.temp }}/candidate/VocalPractice-Windows-x64-test.zip
+            ${{ runner.temp }}/candidate/sha256.txt
+          if-no-files-found: error
+
+  pages:
+    if: inputs.publish
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/configure-pages@v5
+      - name: Stage only the web application files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/site"
+          git archive HEAD index.html style.css app.js pitch.js review.js web-store.js models .nojekyll |
+            tar -x -C "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/site
+      - uses: actions/deploy-pages@v4
+        id: deployment
+      - name: Verify every deployed web file
+        env:
+          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: node scripts/verify-pages.cjs "$RUNNER_TEMP/site" "$SITE_URL" "$GITHUB_SHA"
+
+  windows:
+    if: inputs.publish
+    needs: [check, pages]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-windows
+      - name: Publish exactly the tested ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          asset=VocalPractice-Windows-x64-test.zip
+          expected=$(tr -d '\r\n' < sha256.txt)
+          test "$(sha256sum "$asset" | cut -d ' ' -f 1)" = "$expected"
+          gh release create "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "练唱工作台 $TAG" --notes 'Windows 64 位便携版。更新时退出应用，再覆盖解压到原目录，保留 app/本地数据。'
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.assets[] | select(.name == "VocalPractice-Windows-x64-test.zip" and .state == "uploaded") | .digest')
+          test "$published" = "sha256:$expected"

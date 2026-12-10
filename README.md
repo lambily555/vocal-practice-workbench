@@ -10,7 +10,7 @@ Windows 64 位桌面练唱 App。唱歌时实时显示音名、频率、音分�
 
 ## 下载 Windows 测试版
 
-[下载 Windows 64 位便携包](https://github.com/lambily555/vocal-practice-workbench/releases/download/v0.1.0-test.2/VocalPractice-Windows-x64-test.zip)
+[在 Releases 下载最新 Windows 64 位便携包](https://github.com/lambily555/vocal-practice-workbench/releases)
 
 完整解压到可写目录，双击「启动练唱.cmd」。第一次启动会创建桌面快捷方式。录制时可按需开启摄像头，请允许 Windows 的麦克风和摄像头权限。
 
@@ -24,3 +24,9 @@ npm start
 ```
 
 动作识别的运行文件和模型已放在 `models` 中。应用源码、图标和离线模型对应上面的测试版。声道剖面的内部结构为解剖示意，音高当前支持实时显示。
+
+## 发布新版
+
+将源码提交到 `main` 后，从 GitHub Actions 运行「发布网页版和 Windows」。仅检查时保持发布选项关闭。正式发布时填写新标签并勾选发布。
+
+流程先用上次发布的版本生成测试录制，再用新版本验证副本列表、录制校验值和回放。两项通过后才部署网页。公开网页所有运行文件的校验值通过后，才上传已经验证的 Windows ZIP。测试使用独立数据目录。
