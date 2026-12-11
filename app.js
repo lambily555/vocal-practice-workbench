@@ -621,7 +621,8 @@ function drawTract(motion) {
   const moving = tracked ? '#82e2be' : '#a2b3ae';
   $('tractStatus').textContent = tracked ? '相对唇开度 ' + Math.round(motion.ratio * 100) + '%' : '等待人像';
   ctx.save();
-  ctx.translate(0, (height - 420) / 2);
+  ctx.translate(-14, (height - 330) / 2 + 23);
+  ctx.scale(1.1, 1.1);
 
   function shape(outline, stroke, fill) {
     const path = new Path2D(outline);
@@ -635,22 +636,22 @@ function drawTract(motion) {
   }
 
   const atlas = '#56879b';
-  shape('M91 402 C101 306 87 253 67 187 C49 129 46 81 78 43 C103 12 153 1 193 14 C232 26 250 55 249 83 Q247 100 261 109 L276 121 Q278 130 255 132 Q252 141 261 150 Q270 155 263 164', '#8ab8ca');
-  shape('M76 149 C52 103 62 57 94 33 C130 7 185 12 215 37 Q246 61 238 86 Q224 105 194 100 Q149 93 119 119 Q90 147 76 149 Z', atlas, '#15252c');
+  shape('M78 309 C99 284 97 244 78 205 C49 180 29 147 31 95 C30 29 71 -22 139 -23 C205 -25 247 14 249 83 Q247 100 261 109 L276 121 Q278 130 255 132 Q252 141 261 150 Q270 155 263 164', '#8ab8ca');
+  shape('M73 165 C30 135 35 63 65 24 C104 -23 175 -22 216 18 Q246 48 238 86 Q224 105 194 100 Q149 93 119 119 Q90 147 73 165 Z', atlas, '#15252c');
   shape('M83 132 C66 86 87 48 120 34 Q177 9 213 50 M216 89 Q224 68 239 76 Q246 86 234 96 Q225 100 216 89 Z', '#385d71');
-  for (let i = 0; i < 7; i++) {
-    const y = 176 + i * 32, x = 98 + Math.min(i, 4) * 2;
+  for (let i = 0; i < 5; i++) {
+    const y = 181 + i * 25, x = 98 + Math.min(i, 4) * 2;
     shape(`M${x} ${y} q9 -4 19 -2 l2 18 q-9 5 -20 3 Z`, '#466779', '#192a32');
   }
-  shape('M177 402 C175 339 188 276 217 244', atlas);
   shape('M147 133 Q166 101 204 102 Q224 102 249 122 Q234 134 206 133 L166 143 Z', '#6f928d', '#233b38');
   shape('M166 127 Q194 113 226 119 M177 134 Q201 124 229 126 M204 105 Q212 110 226 111', '#739e94');
   shape('M147 133 Q144 159 145 184 Q147 206 140 224 Q133 245 137 271 L139 312 L168 312 L167 275 Q158 250 169 227 Q185 209 201 198 Q219 184 232 168 L252 163 Q226 148 195 152 Q171 151 161 158 L165 143 Z', '#5c8a87', '#203937');
-  shape('M245 158 Q224 147 194 150 Q171 151 161 158 Q153 162 153 174 Q146 175 144 167', '#d5b773');
+  shape('M144 167 Q149 179 153 171 Q153 163 157 160', '#d5b773');
   shape('M247 159 L245 170 Q238 174 232 170 L234 155', '#cbd7cf', '#b0beb2');
   shape('M264 164 Q255 158 245 160 L250 166 Q258 167 264 164 Z', moving, '#395e55');
   const lipY = 171 + opening;
   const chinY = 214 + jawDrop + opening * .54;
+  shape(`M217 ${chinY + 30} Q190 ${chinY + 42} 184 310`, atlas);
   shape('M264 ' + lipY + ' Q261 ' + (lipY + 16) + ' 244 ' + (chinY - 9)
     + ' Q224 ' + chinY + ' 217 ' + (chinY + 30), moving);
   shape('M264 ' + lipY + ' Q252 ' + (lipY - 5) + ' 241 ' + (lipY + 2)
@@ -659,20 +660,27 @@ function drawTract(motion) {
     + ' 230 ' + (lipY + 3) + ' L240 ' + (lipY + 8), moving, '#677f76');
   shape('M237 ' + (lipY + 10) + ' Q220 ' + (chinY + 1) + ' 197 ' + (chinY - 2)
     + ' Q180 ' + (chinY - 5) + ' 171 ' + (chinY - 19), moving);
-  const drop = opening * .34;
-  shape(`M157 225 Q153 199 168 ${180+drop} Q187 ${159+drop} 213 ${169+drop} Q225 ${177+drop} 231 ${175+drop} Q224 ${195+drop} 200 ${202+drop} Q179 216 168 233 Z`, '#c59e85', '#483a36');
-  // Sample the roof and tongue curves to show the illustrative oral passage.
-  for (let i = 0; i <= 19; i++) {
-    const t = i / 19, u = 1 - t;
-    const x = 158 + 72*t;
-    const roof = u*u*158 + 2*u*t*141 + t*t*155;
-    const tongue = u*u*197 + 2*u*t*(144+drop) + t*t*(178+drop);
-    shape(`M${x} ${roof} L${x+3*u} ${tongue}`, 'rgba(218,184,115,.43)');
+  const drop = opening * .48;
+  const roof = [[157,160],[187,135],[236,155]];
+  const dorsum = [[174,182+drop],[187,150+drop],[215,172+drop]];
+  function curve([a,b,c]) { return `M${a} Q${b} ${c}`; }
+  function point([a,b,c], t) {
+    const u = 1-t;
+    return a.map((v,k) => u*u*v + 2*u*t*b[k] + t*t*c[k]);
   }
+  shape(curve(roof), '#dec487');
+  shape(curve(dorsum) + ` Q224 ${184+drop} 230 ${lipY+2} Q224 ${chinY-5} 194 ${chinY-9} Q174 220 164 231 Q158 207 ${dorsum[0]} Z`, '#c59e85', '#483a36');
+  const fan = new Path2D();
+  for (let i = 0; i <= 27; i++) {
+    const t = i/27;
+    fan.moveTo(...point(dorsum, .16 + .61*t));
+    fan.lineTo(...point(roof, t));
+  }
+  ctx.strokeStyle = '#d8b77c';
+  ctx.lineWidth = .8;
+  ctx.stroke(fan);
   shape('M164 240 Q151 235 157 219 Q163 224 167 232 M139 266 L152 270 L165 266', '#d5b773');
   shape('M141 281 L164 281 M141 290 L166 290 M142 299 L166 299', '#5c8a87');
-  shape('M139 312 Q142 353 139 400 M168 312 Q170 355 166 400', atlas);
-  for (let y = 320; y <= 395; y += 12) shape(`M142 ${y} q10 3 22 0`, '#456b79');
   ctx.font = '14px sans-serif';
   function label(name, x, y, endX, endY, color = '#b2c1bb') {
     const edge = x < endX ? x + ctx.measureText(name).width + 4 : x - 4;
