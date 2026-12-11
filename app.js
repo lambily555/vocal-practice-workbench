@@ -457,6 +457,54 @@ $('takeLibrary').onclick = () => {
   renderTakeList();
   $('library').showModal();
 };
+function feedbackPlot(take, { metric, time }) {
+  const level = metric === 'level';
+  const labels = { level: '录入音量', head: '头部俯仰', mouth: '相对唇开度', pitch: '实唱音高',
+    beat: '实唱音高 · 竖线为练习拍点', rhythm: '实唱音高 · 台阶处为换音', gap: '检出音高 · 空白为未检出' };
+  if (!labels[metric]) return null;
+  const from = Math.max(0, time - .6), to = Math.min(take.duration, time + 1.6);
+  if (!(to > from)) return null;
+  const samples = take.frames.filter(f => f.time >= from && f.time <= to).map(f => {
+    const value = level ? (f.rms > 0 ? 20*Math.log10(f.rms) : null) : metric === 'head' ? f.motion?.headAngle
+      : metric === 'mouth' ? f.motion?.ratio : f.hz ? midi(f.hz) : null;
+    return { time: f.time, value };
+  });
+  const values = samples.map(f => f.value).filter(Number.isFinite);
+  if (!values.length) return null;
+  const target = metric === 'pitch' ? targetAt(take, time) : null;
+  if (target != null) values.push(target);
+  const margin = level ? 2 : metric === 'mouth' ? .02 : metric === 'head' ? 2 : .25;
+  const low = Math.min(...values)-margin, high = Math.max(...values)+margin;
+  const figure = document.createElement('figure'), chart = document.createElement('canvas');
+  chart.width = 720; chart.height = 86;
+  const ctx = chart.getContext('2d');
+  const x = t => 4 + 712*(t-from)/(to-from);
+  const y = v => 78 - 70*(v-low)/(high-low);
+  const marker = (t,color) => { ctx.fillStyle = color; ctx.fillRect(x(t), 2, 2, 81); };
+  if (metric === 'beat') for (let t = Math.ceil(from); t <= to; t++) marker(t,'#d5b773');
+  marker(time,'#97a9a6');
+  if (target != null) {
+    ctx.strokeStyle = '#d5b773'; ctx.setLineDash([6,5]); ctx.beginPath();
+    ctx.moveTo(0,y(target)); ctx.lineTo(720,y(target)); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.fillStyle = ctx.strokeStyle = '#82e2be'; ctx.lineWidth = 3;
+  ctx.beginPath();
+  let last = null;
+  for (const sample of samples) {
+    if (!Number.isFinite(sample.value)) { last = null; continue; }
+    const px = x(sample.time), py = y(sample.value);
+    if (level) ctx.fillRect(px-2, py, 4, 84-py);
+    else if (last === null || sample.time-last > .2) ctx.moveTo(px,py);
+    else ctx.lineTo(px,py);
+    last = sample.time;
+  }
+  ctx.stroke();
+  const caption = document.createElement('figcaption');
+  caption.textContent = from.toFixed(1) + '–' + to.toFixed(1) + ' 秒 · ' + labels[metric] + (target != null ? ' · 虚线为目标音' : '');
+  figure.append(chart,caption);
+  return figure;
+}
+
 $('feedback').onclick = () => {
   if (!current || working) return;
   video.pause();
@@ -464,17 +512,26 @@ $('feedback').onclick = () => {
   container.replaceChildren();
   const findings = practiceFeedback(current, previous);
   if (!findings.length) container.textContent = '这段没有检出稳定的人声音高。可以在安静处录一个短长音再看。';
-  for (const { time, title, advice } of findings) {
+  for (const finding of findings) {
+    const { time, title, advice, cue } = finding;
     const article = document.createElement('article');
     const heading = document.createElement('h3');
     heading.textContent = title;
     const description = document.createElement('p');
-    description.textContent = advice;
-    article.append(heading, description);
-    makeButton(time.toFixed(1) + ' 秒 · 定位回看', () => {
+    description.textContent = cue;
+    article.append(heading);
+    const plot = feedbackPlot(current, finding);
+    if (plot) article.append(plot);
+    article.append(description);
+    makeButton('▶ ' + time.toFixed(1) + ' 秒 · 回听', async () => {
       $('review').close();
-      seek(time);
+      seek(Math.max(0,time-.35));
+      try { await video.play(); } catch { $('status').textContent = '已定位到片段，点播放即可回听。'; }
     }, article);
+    const details = document.createElement('details'), summary = document.createElement('summary');
+    summary.textContent = '查看判断依据';
+    details.append(summary, document.createTextNode(advice));
+    article.append(details);
     container.append(article);
   }
   $('review').showModal();

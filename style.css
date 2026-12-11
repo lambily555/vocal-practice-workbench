@@ -33,6 +33,11 @@ dialog header,dialog h2{margin:0}
 #findings{display:grid;gap:9px;margin-top:12px}
 #findings article{padding:10px 12px;border:1px solid var(--border);border-radius:8px}
 #findings h3{margin:0;font-size:15px}
+#findings figure{margin:8px 0 4px}
+#findings canvas{width:100%;height:42px;background:#10191b;border-radius:4px}
+#findings figcaption,#findings details{color:var(--muted);font-size:12px}
+#findings details{margin-top:6px;line-height:1.5}
+#findings summary{cursor:pointer}
 #findings article p{margin:5px 0 8px;line-height:1.5}
 #takeList{display:grid;gap:8px;margin-top:14px}
 #takeList article{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--border);border-radius:8px}
