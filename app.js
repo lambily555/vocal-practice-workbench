@@ -675,7 +675,8 @@ function drawTract(motion) {
   for (let y = 320; y <= 395; y += 12) shape(`M142 ${y} q10 3 22 0`, '#456b79');
   ctx.font = '14px sans-serif';
   function label(name, x, y, endX, endY, color = '#b2c1bb') {
-    trace(ctx, [[endX, endY], [x - 9, y - 4], [x - 3, y - 4]], color);
+    const edge = x < endX ? x + ctx.measureText(name).width + 4 : x - 4;
+    trace(ctx, [[endX, endY], [edge + (x < endX ? 7 : -7), y - 4], [edge, y - 4]], color);
     ctx.fillStyle = color;
     ctx.fillText(name, x, y);
   }
