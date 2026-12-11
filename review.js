@@ -50,7 +50,77 @@ function practiceFeedback(take, other) {
     const sorted = values.slice().sort((a, b) => a - b);
     return sorted[Math.floor(sorted.length / 2)];
   };
-  let reportedPitch = false, reportedLevel = false;
+  if (take.mode === 'phrase') {
+    for (let beat = 1; beat < phrase.length; beat++) {
+      const target = targetAt(take, beat);
+      const arrival = firstRun(frame => frame.hz && frame.time >= beat - .45 && frame.time < beat + .85
+        && Math.abs(midi(frame.hz) - target) < .45 ? 'target' : '', .11);
+      const prepared = voiced.some(frame => frame.time >= beat - .8 && frame.time < beat - .35
+        && Math.abs(midi(frame.hz) - targetAt(take, beat - .5)) < .45);
+      if (!arrival || !prepared || Math.abs(arrival.time - beat) < .22) continue;
+      const late = arrival.time > beat;
+      add(arrival.time, '第 ' + (beat + 1) + ' 拍的目标音' + (late ? '到得较晚' : '提前出现'),
+        '目标在 ' + beat.toFixed(1) + ' 秒，稳定唱到 ' + noteName(target) + ' 的时间' +
+        (late ? '晚' : '早') + '约 ' + Math.abs(arrival.time - beat).toFixed(2) +
+        ' 秒。先按每秒一拍拍手念这两个字，再哼旋律，比较换音和拍手是否重合。滑入目标音也会影响这个读数。');
+      break;
+    }
+  }
+  if (take.mode === 'free') {
+    for (let i = 1; i < take.frames.length - 1; i++) {
+      if (take.frames[i].hz || !take.frames[i-1].hz) continue;
+      const before = take.frames[i-1], begin = take.frames[i].time;
+      let end = i;
+      while (end < take.frames.length && !take.frames[end].hz) end++;
+      const after = take.frames[end];
+      i = end - 1;
+      if (!after || after.time - begin < .25 || after.time - begin > .8
+          || Math.abs(midi(after.hz) - midi(before.hz)) > .4) continue;
+      add(begin, '同音附近出现短暂停顿', '在 ' + begin.toFixed(1) + ' 秒附近，约 ' +
+        (after.time - begin).toFixed(2) + ' 秒未检出稳定音高，前后回到相近的音。回听是否是辅音、换气或有意停顿。如果想连贯唱完却在这里换气，先在前一句结尾标出舒服的换气点，再把这一小句连起来唱。');
+      break;
+    }
+    const changes = [];
+    let candidate, since, confirmed, lastTime, activeAccent;
+    for (const frame of take.frames) {
+      if (!frame.hz || frame.time - lastTime > .2) {
+        if (changes.length >= 5) break;
+        changes.length = 0;
+        candidate = confirmed = activeAccent = undefined;
+      }
+      lastTime = frame.time;
+      if (!frame.hz) continue;
+      const note = Math.round(midi(frame.hz));
+      if (candidate !== note) { candidate = note; since = frame.time; }
+      if (frame.time - since < .13) continue;
+      if (confirmed !== note) {
+        confirmed = note;
+        activeAccent = { time: since, levels: [] };
+        changes.push(activeAccent);
+      }
+      if (frame.rms > 0) activeAccent.levels.push(frame.rms);
+      if (changes.length === 9) break;
+    }
+    if (changes.length >= 5) {
+      const intervals = changes.slice(1).map((event,i) => event.time - changes[i].time);
+      const typical = median(intervals);
+      const i = intervals.indexOf(Math.max(...intervals));
+      if (intervals[i] > 1.6 * typical && intervals[i] - typical > .18) {
+        add(changes[i].time, '这次换音之间留得较长',
+          '这段连续音高变化中，相邻换音通常相隔 ' + typical.toFixed(2) + ' 秒，这一次相隔 ' +
+          intervals[i].toFixed(2) + ' 秒。如果这里想唱成等长音符，先边轻拍边念词，再按同样的节奏唱；有意延长可以保留。');
+      }
+      const measured = changes.filter(event => event.levels.length >= 2);
+      if (measured.length >= 5) {
+        const levels = measured.map(event => 20 * Math.log10(median(event.levels)));
+        const peak = Math.max(...levels), difference = Math.round(peak - median(levels));
+        if (difference >= 6) add(measured[levels.indexOf(peak)].time, '这一音的重音较突出',
+          '这一音的录入电平比这组音的中间水平高约 ' + difference +
+          ' dB。回听它是否落在你想强调的字上；若重音错位，先拍手念词，只强调目标字，再带回旋律。');
+      }
+    }
+  }
+  let reportedPitch = false, reportedLevel = false, reportedMouth = false;
   let start = 0;
   for (let end = 0; end < take.frames.length; end++) {
     const frame = take.frames[end];
@@ -68,6 +138,16 @@ function practiceFeedback(take, other) {
     }
     if (groups.some(group => group.length < 2)) continue;
     const span = begin.toFixed(1) + '–' + frame.time.toFixed(1) + ' 秒';
+    if (!reportedMouth && segment.every(item => Number.isFinite(item.motion?.ratio))) {
+      const openings = groups.map(group => median(group.map(item => item.motion.ratio)));
+      const narrowing = openings[0] - openings[2];
+      if (narrowing > .08 && openings[2] < openings[0] * .6 && openings[0] > openings[1] && openings[1] > openings[2]) {
+        add(begin, '持续音中唇口逐渐收小', span + '，唇间距从眼间距的 ' +
+          Math.round(openings[0]*100) + '% 收到 ' + Math.round(openings[2]*100) +
+          '%。如果这里是同一个元音且听起来提前收尾，试着把元音保持到字尾再收唇，重唱后对照录像。换字或圆唇时自然收口可以保留。');
+        reportedMouth = true;
+      }
+    }
     const pitches = groups.map(group => median(group.map(item => midi(item.hz))));
     const change = Math.round(100 * (pitches[2] - pitches[0]));
     if (!reportedPitch && take.mode === 'free' && Math.abs(change) >= 35
@@ -88,7 +168,7 @@ function practiceFeedback(take, other) {
         reportedLevel = true;
       }
     }
-    if (reportedPitch && reportedLevel) break;
+    if (reportedPitch && reportedLevel && reportedMouth) break;
   }
 
   const replayNote = Math.round(midi(voiced[0].hz));
