@@ -77,6 +77,16 @@
       if (!bytes) throw new Error('Recording media is missing');
       return bytes;
     },
+    rename(id, name) {
+      return transact(['recordings'], 'readwrite', transaction => {
+        const store = transaction.objectStore('recordings');
+        const request = store.get(id);
+        request.onsuccess = () => {
+          if (!request.result) return transaction.abort();
+          store.put({ ...request.result, name });
+        };
+      });
+    },
     remove(id) {
       return transact(['recordings', 'media'], 'readwrite', transaction => {
         transaction.objectStore('recordings').delete(id);

@@ -1,4 +1,40 @@
-const $ = id => document.getElementById(id);
+const panels = new Map();
+const $ = id => document.getElementById(id) ?? [...panels.values()].map(p => p.dialog.querySelector('#'+id) ?? (p.dialog.id === id ? p.dialog : null)).find(Boolean);
+function closePanel(id) {
+  const panel = panels.get(id);
+  if (!panel) return $(id).close();
+  panel.restore();
+  panel.win.close();
+  window.focus();
+}
+function openPanel(id) {
+  const existing = panels.get(id);
+  if (existing && !existing.win.closed) { existing.win.focus(); return; }
+  const dialog = $(id);
+  const win = window.open('about:blank', 'practice-'+id, 'popup,width=1080,height=800');
+  if (!win) { dialog.showModal(); return; }
+  const doc = win.document;
+  doc.title = dialog.querySelector('h2').textContent + ' · 练唱工作台';
+  doc.documentElement.lang = 'zh-CN';
+  const sheet = doc.createElement('link');
+  sheet.rel = 'stylesheet'; sheet.href = new URL('style.css', document.baseURI).href;
+  doc.head.append(sheet);
+  doc.body.className = 'panel-window';
+  function restore() {
+    if (!panels.has(id)) return;
+    dialog.close();
+    document.body.append(dialog);
+    panels.delete(id);
+  }
+  panels.set(id,{win,dialog,restore});
+  doc.body.append(dialog);
+  dialog.show();
+  dialog.querySelector('form').onsubmit = event => {
+    if (panels.has(id)) { event.preventDefault(); closePanel(id); }
+  };
+  win.addEventListener('pagehide',restore,{once:true});
+  win.focus();
+}
 const video = $('video');
 const phrase = [0, 2, 4, 2, 0];
 const syllables = ['来', '唱', '一', '个', '音'];
@@ -10,6 +46,12 @@ let takeNumber = 0;
 const takeModes = { free: '自由清唱', note: '单音练习', phrase: '短句练习' };
 let face, pose, trackers;
 let working = false;
+window.addEventListener('beforeunload', event => {
+  if (!active && !(working && recorder?.state === 'inactive' && current && !current.saved)) return;
+  event.preventDefault();
+  event.returnValue = '';
+  if (recorder?.state === 'recording') recorder.stop();
+});
 const taps = [];
 function tapTempo(now) {
   const interval = now - (taps.at(-1) ?? now);
@@ -239,6 +281,7 @@ $('record').onclick = async () => {
     $('status').textContent = '目标音播放完毕后再开始录制。';
     return;
   }
+  for (const id of [...panels.keys()]) closePanel(id);
   lock(true);
   $('record').disabled = true;
   const take = { ...settings, video: $('camera').checked, frames: [] };
@@ -321,6 +364,7 @@ $('record').onclick = async () => {
 };
 
 async function openTake() {
+  if (panels.has('review')) closePanel('review');
   video.srcObject = null;
   if (!current) {
     video.removeAttribute('src');
@@ -401,7 +445,7 @@ function renderTakeList() {
     const row = document.createElement('article');
     const details = document.createElement('div');
     const title = document.createElement('h3');
-    title.textContent = '录制 ' + take.number + (take === current ? ' · 当前回放' : '');
+    title.textContent = (take.name || '录制 ' + take.number) + (take === current ? ' · 当前回放' : '');
     const meta = document.createElement('p');
     meta.textContent = [
       new Date(take.recordedAt).toLocaleString('zh-CN', { hour12: false }),
@@ -412,19 +456,86 @@ function renderTakeList() {
     row.append(details);
     const actions = document.createElement('div');
     actions.className = 'controls';
-    makeButton('回看', () => {
-      if (current !== take) {
-        previous = current;
-        current = take;
-        lock(false);
-        openTake();
-      }
-      $('library').close();
-    }, actions).setAttribute('aria-label', '回看录制 ' + take.number);
+    async function selectTake() {
+      if (working) return;
+      closePanel('library');
+      if (current !== take) previous = current;
+      current = take;
+      lock(false);
+      await openTake();
+      if (current === take && !working) await $('play').onclick();
+    }
+    const cover = makeButton(take.video ? '载入首帧…' : '♫  仅录音', selectTake, row);
+    cover.className = 'take-cover';
+    cover.setAttribute('aria-label','回看 ' + title.textContent);
+    row.prepend(cover);
+    if (take.video) {
+      const observer = new list.ownerDocument.defaultView.IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        showCover(take,cover);
+      });
+      observer.observe(cover);
+    }
+    makeButton('回看', selectTake, actions);
+    if (!take.saved) makeButton('重试保存', async event => {
+      event.currentTarget.disabled = true;
+      try {
+        const {url,cover,saved,...recording} = take;
+        const media = await fetch(url);
+        await recordingStore.save(recording,new Uint8Array(await media.arrayBuffer()));
+        take.saved = true;
+      } finally { renderTakeList(); }
+    }, actions);
+    makeButton('重命名', () => {
+      if (actions.querySelector('input')) return;
+      const input = document.createElement('input');
+      input.value = take.name || '录制 ' + take.number;
+      input.maxLength = 80;
+      input.setAttribute('aria-label','副本名称');
+      actions.append(input);
+      input.focus(); input.select();
+      const save = makeButton('保存名称', async () => {
+        const name = input.value.trim();
+        if (!name) return input.focus();
+        save.disabled = true;
+        try {
+          if (take.saved) await recordingStore.rename(take.id,name);
+          take.name = name;
+          renderTakeList();
+        } catch { save.disabled = false; input.setCustomValidity('保存失败，请重试'); input.reportValidity(); }
+      }, actions);
+      input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) save.click(); };
+    }, actions);
     makeButton('删除', () => deleteTake(take), actions)
       .setAttribute('aria-label', '删除录制 ' + take.number);
     row.append(actions);
     list.append(row);
+  }
+}
+
+async function showCover(take, button) {
+  const preview = document.createElement('video');
+  let url;
+  try {
+    if (!take.cover) {
+      url = take.url || URL.createObjectURL(new Blob([await recordingStore.audio(take.id)],{type:take.mimeType}));
+      preview.muted = true;
+      await new Promise((resolve,reject) => {
+        preview.onloadeddata = resolve; preview.onerror = reject; preview.src = url;
+      });
+      const image = document.createElement('canvas');
+      image.width = 256; image.height = Math.max(1,Math.round(256*preview.videoHeight/preview.videoWidth));
+      image.getContext('2d').drawImage(preview,0,0,image.width,image.height);
+      take.cover = image.toDataURL('image/jpeg',.78);
+    }
+    const img = document.createElement('img');
+    img.src = take.cover; img.alt = '录制首帧';
+    button.replaceChildren(img);
+  } catch { button.textContent = '▶ 回看视频'; }
+  finally {
+    preview.removeAttribute('src'); preview.load();
+    if (url && url !== take.url) URL.revokeObjectURL(url);
   }
 }
 
@@ -454,8 +565,8 @@ async function deleteTake(take) {
 
 $('takeLibrary').onclick = () => {
   video.pause();
+  openPanel('library');
   renderTakeList();
-  $('library').showModal();
 };
 function feedbackPlot(take, { metric, time }) {
   const level = metric === 'level';
@@ -508,6 +619,7 @@ function feedbackPlot(take, { metric, time }) {
 $('feedback').onclick = () => {
   if (!current || working) return;
   video.pause();
+  openPanel('review');
   const container = $('findings');
   container.replaceChildren();
   const findings = practiceFeedback(current, previous);
@@ -524,17 +636,32 @@ $('feedback').onclick = () => {
     if (plot) article.append(plot);
     article.append(description);
     makeButton('▶ ' + time.toFixed(1) + ' 秒 · 回听', async () => {
-      $('review').close();
+      closePanel('review');
+      if (working) return;
       seek(Math.max(0,time-.35));
       try { await video.play(); } catch { $('status').textContent = '已定位到片段，点播放即可回听。'; }
     }, article);
+    const lessons = {
+      pitch:['单音听唱','BV1My411z7kb/'], beat:['四分音符拍点','BV1TY411c7oD/'],
+      rhythm:['拍手练节奏','BV1YT4y1R716/'], mouth:['元音咬字练习','BV1p6HC6nELe/?p=54'],
+      level:['声音强弱控制','BV1m3GT6wE1q/'], gap:['气息稳定与分配','BV1Z64y157fM/'],
+      head:['演唱姿势课程','BV1Ma411k7ha/']
+    };
+    const lesson = lessons[finding.metric];
+    if (lesson) {
+      const link = document.createElement('a');
+      link.href = 'https://www.bilibili.com/video/' + lesson[1];
+      link.textContent = '跟练视频 · ' + lesson[0];
+      link.target = '_blank'; link.rel = 'noopener noreferrer';
+      if (recordingStore.lesson) link.onclick = event => { event.preventDefault(); recordingStore.lesson(link.href); };
+      article.append(link);
+    }
     const details = document.createElement('details'), summary = document.createElement('summary');
     summary.textContent = '查看判断依据';
     details.append(summary, document.createTextNode(advice));
     article.append(details);
     container.append(article);
   }
-  $('review').showModal();
 };
 
 function showFlags(take) {

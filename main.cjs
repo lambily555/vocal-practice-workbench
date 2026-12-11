@@ -43,7 +43,7 @@ function start() {
     });
   }
   const recordings = takeStore(path.join(app.getPath('userData'), '录制副本'));
-  for (const method of ['list', 'save', 'audio', 'remove']) {
+  for (const method of ['list', 'save', 'audio', 'rename', 'remove']) {
     ipcMain.handle('recordings:' + method, (event, ...args) => {
       if (event.senderFrame?.url !== 'studio://local/index.html') throw Error('Invalid recording request');
       return recordings[method](...args);
@@ -64,7 +64,18 @@ function start() {
     icon, title: '练唱工作台', autoHideMenuBar: true, webPreferences: {
       sandbox: true, preload: path.join(__dirname, 'preload.cjs')
     } });
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  ipcMain.handle('lesson:open', (event, link) => {
+    if (event.sender !== mainWindow.webContents || !/^https:\/\/www\.bilibili\.com\/video\/BV[0-9A-Za-z]{10}\/(?:\?p=\d+)?$/.test(link)) throw Error('Invalid lesson');
+    return shell.openExternal(link);
+  });
+  mainWindow.webContents.setWindowOpenHandler(({url,frameName}) =>
+    url === 'about:blank' && ['practice-review','practice-library'].includes(frameName)
+      ? {action:'allow', overrideBrowserWindowOptions:{width:1080,height:800,icon,autoHideMenuBar:true}}
+      : {action:'deny'});
+  mainWindow.webContents.on('did-create-window', child => {
+    child.webContents.setWindowOpenHandler(() => ({action:'deny'}));
+    child.webContents.on('will-navigate', event => event.preventDefault());
+  });
   mainWindow.webContents.on('will-navigate', event => event.preventDefault());
   mainWindow.loadURL('studio://local/index.html');
 

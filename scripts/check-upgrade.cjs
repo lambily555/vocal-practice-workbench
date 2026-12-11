@@ -70,7 +70,15 @@ async function check(address, expected) {
       if (await evaluate("Boolean(window.recordingStore && document.getElementById('record')?.disabled === false)")) break;
       await wait(125);
     }
-    return await evaluate(`(${exercise})(${JSON.stringify(expected ?? null)})`);
+    const result = await evaluate(`(${exercise})(${JSON.stringify(expected ?? null)})`);
+    if (expected) {
+      await evaluate(`(() => {
+        document.getElementById('feedback').click();
+        if (!panels.get('review') || !$('findings').textContent.trim()) throw Error('Independent review window missing');
+        closePanel('review');
+      })()`);
+    }
+    return result;
   } finally {
     connection.close();
   }
@@ -90,14 +98,20 @@ async function exercise(expected) {
     gain.gain.value = .05;
     tone.connect(gain).connect(capture);
     tone.start();
+    const scene = document.createElement('canvas');
+    scene.width = 120; scene.height = 80;
+    const camera = scene.captureStream(10);
+    capture.stream.addTrack(camera.getVideoTracks()[0]);
+    const draw = setInterval(() => scene.getContext('2d').fillRect(0,0,120,80),90);
     navigator.mediaDevices.getUserMedia = async () => capture.stream;
-    control('camera').checked = false;
+    control('camera').checked = true;
     control('record').click();
     for (let i = 0; i < 50 && !active; i++) await wait(100);
     if (!active) throw Error(control('status').textContent);
     await wait(1400);
     control('record').click();
     for (let i = 0; i < 50 && working; i++) await wait(100);
+    clearInterval(draw);
     await input.close();
     if (!current?.saved) throw Error(control('status').textContent);
   }
@@ -111,10 +125,21 @@ async function exercise(expected) {
   if (expected) {
     if (JSON.stringify(result) !== JSON.stringify(expected)) throw Error('Recording changed during upgrade');
     control('takeLibrary').click();
-    if (!control('library').open || !control('takeList').textContent.includes('录制 ' + item.number)) {
+    if (!panels.get('library')?.win || !$('library').open || !$('takeList').textContent.includes('录制 ' + item.number)) {
       throw Error('Recording missing from the library');
     }
-    control('library').close();
+    const renameButton = [...$('takeList').querySelectorAll('button')].find(b => b.textContent === '重命名');
+    renameButton.click();
+    $('takeList').querySelector('input').value = '升级回放测试';
+    await [...$('takeList').querySelectorAll('button')].find(b => b.textContent === '保存名称').onclick();
+    if ((await recordingStore.list())[0].name !== '升级回放测试') throw Error('Rename was not saved');
+    const afterRename = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await recordingStore.audio(item.id))));
+    if (String(afterRename) !== String(digest)) throw Error('Renaming changed media');
+    for (let i = 0; i < 50 && !$('takeList').querySelector('.take-cover img'); i++) await wait(100);
+    if (!$('takeList').querySelector('.take-cover img')) throw Error('Video cover missing');
+    await $('takeList').querySelector('.take-cover').onclick();
+    if (panels.has('library') || current.id !== item.id) throw Error('Video selection failed');
+    video.pause();
     for (let i = 0; i < 50 && (!video.src || video.readyState < 2); i++) await wait(100);
     control('appVolume').value = 0;
     control('appVolume').oninput();

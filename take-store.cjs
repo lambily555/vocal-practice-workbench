@@ -27,6 +27,10 @@ function takeStore(directory) {
       await mkdir(directory, { recursive: true });
       const entries = (await readdir(directory)).filter(name => /^[0-9a-f-]{36}\.take$/.test(name));
       const recordings = await Promise.all(entries.map(name => metadata(path.join(directory, name))));
+      for (const item of recordings) {
+        try { item.name = await readFile(filename(item.id) + '.name', 'utf8'); }
+        catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
       return recordings.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt));
     },
     async save(recording, bytes) {
@@ -48,8 +52,15 @@ function takeStore(directory) {
       const data = await readFile(filename(id));
       return data.subarray(4 + data.readUInt32LE());
     },
+    async rename(id, name) {
+      if (typeof name !== 'string' || !name.trim() || name.length > 80) throw Error('Invalid name');
+      const sidecar = filename(id) + '.name';
+      await writeFile(sidecar + '.tmp', name);
+      await rename(sidecar + '.tmp', sidecar);
+    },
     async remove(id) {
       await unlink(filename(id));
+      await unlink(filename(id) + '.name').catch(() => {});
     }
   };
 }
