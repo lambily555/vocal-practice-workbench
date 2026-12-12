@@ -3,10 +3,7 @@
 <header><div><h1>练唱工作台</h1><p id="status" role="status">点击开始录制，音准图会实时显示你唱出的音。</p></div><div class="controls">
 <button id="feedback" disabled>问题与练法</button>
 <button id="takeLibrary" aria-haspopup="dialog">录制副本</button>
-<button id="fullscreen" type="button" hidden>全屏</button>
-<details class="volume-menu"><summary>音量</summary><div class="volume-panel"><label for="appVolume">播放音量 <output id="volumeValue" for="appVolume">100%</output></label><input id="appVolume" type="range" min="0" max="200" step="5" value="100"></div></details>
-<label><input type="checkbox" id="camera" checked> 摄像头</label>
-<button id="micCheck" aria-haspopup="dialog">收音检查</button>
+<button id="settings" aria-haspopup="dialog">设置</button>
 <button id="record" class="primary">● 开始录制</button></div></header>
 <main class="workspace"><div class="stage">
 <section class="portrait">
@@ -38,6 +35,11 @@
 <section><h2>频谱 <span>0–5 kHz</span></h2><canvas id="spectrum" width="800" height="160"></canvas><p>可比较同一音高、同一元音的频谱变化。</p></section>
 </aside>
 </main>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle"><header><h2 id="settingsTitle">设置</h2><form method="dialog"><button>关闭</button></form></header><button id="fullscreen" type="button" hidden>全屏</button>
+<p><label for="appVolume">播放音量 <output id="volumeValue" for="appVolume">100%</output></label><input id="appVolume" type="range" min="0" max="200" step="5" value="100"></p>
+<label><input type="checkbox" id="camera" checked> 摄像头</label>
+<button id="micCheck" aria-haspopup="dialog">收音检查</button>
+<details><summary>使用说明</summary><p>录制前点「收音检查」，选择麦克风并试唱。播放音量控制回听和试听的响度。</p><p>点「开始录制」唱一句，再点「结束录制」保存。打开「录制副本」，点封面回看音高和动作。</p><p>在「问题与练法」里点时间回听对应片段，也可以打开跟练视频。</p></details></dialog>
 <dialog id="micDialog" aria-labelledby="micTitle">
 <header><h2 id="micTitle">麦克风与收音检查</h2><form method="dialog"><button>关闭</button></form></header>
 <p><label for="micInput">录制麦克风</label> <select id="micInput"><option value="">系统默认</option></select></p>

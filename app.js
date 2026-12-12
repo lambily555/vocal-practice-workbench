@@ -270,6 +270,7 @@ function lock(value) {
   $('micCheck').disabled = value;
 }
 
+$('settings').onclick = () => $('settingsDialog').showModal();
 const micInput = $('micInput');
 let micId = localStorage.getItem('recordingMic') || '';
 let micTrial;
