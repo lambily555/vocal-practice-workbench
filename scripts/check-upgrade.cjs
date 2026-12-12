@@ -107,7 +107,10 @@ async function exercise(expected) {
       ctx.fillStyle = active?.frames.length > 5 ? '#e29651' : 'black';
       ctx.fillRect(0,0,120,80);
     },90);
-    navigator.mediaDevices.getUserMedia = async () => capture.stream;
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      if (control('micCheck') && constraints.audio.deviceId?.exact !== 'test-mic') throw Error('Selected microphone was not used');
+      return capture.stream;
+    };
     control('camera').checked = true;
     control('record').click();
     for (let i = 0; i < 50 && !active; i++) await wait(100);
@@ -131,6 +134,35 @@ async function exercise(expected) {
     control('takeLibrary').click();
     if (!panels.get('library')?.win || !$('library').open || !$('takeList').textContent.includes('录制 ' + item.number)) {
       throw Error('Recording missing from the library');
+    }
+    if (control('micCheck')) {
+      const context = new AudioContext();
+      await context.resume();
+      const destination = context.createMediaStreamDestination();
+      const oscillator = context.createOscillator();
+      const volume = context.createGain();
+      volume.gain.value = .1;
+      oscillator.connect(volume).connect(destination);
+      oscillator.start();
+      const trial = destination.stream.getAudioTracks()[0];
+      navigator.mediaDevices.enumerateDevices = async () => [
+        {kind:'audioinput',deviceId:'test-mic',label:'测试麦克风'}
+      ];
+      navigator.mediaDevices.getUserMedia = async constraints => {
+        if (constraints.audio.deviceId?.exact !== 'test-mic' || constraints.video) throw Error('Wrong test input');
+        return new MediaStream([trial]);
+      };
+      control('micCheck').click();
+      await wait(100);
+      control('micInput').value = 'test-mic';
+      control('micInput').onchange();
+      await control('micTest').onclick();
+      for (let i = 0; i < 20 && control('micLevel').value < -38; i++) await wait(100);
+      if (control('micLevel').value < -38) throw Error('Microphone meter did not detect tone');
+      control('micDialog').close();
+      await wait(100);
+      await context.close();
+      if (trial.readyState !== 'ended') throw Error('Microphone test did not release its track');
     }
     const renameButton = [...$('takeList').querySelectorAll('button')].find(b => b.textContent === '重命名');
     renameButton.click();

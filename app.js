@@ -267,7 +267,97 @@ function lock(value) {
   $('swap').disabled = value || !previous;
   $('feedback').disabled = value || !current;
   $('takeLibrary').disabled = value;
+  $('micCheck').disabled = value;
 }
+
+const micInput = $('micInput');
+let micId = localStorage.getItem('recordingMic') || '';
+let micTrial;
+function micConstraints() {
+  return {
+    echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+    ...(micId ? { deviceId: { exact: micId } } : {})
+  };
+}
+
+async function refreshMics() {
+  const inputs = (await navigator.mediaDevices.enumerateDevices())
+    .filter(device => device.kind === 'audioinput' && device.deviceId && device.deviceId !== 'default');
+  micInput.replaceChildren(new Option('系统默认', ''),
+    ...inputs.map((device, i) => new Option(device.label || '麦克风 ' + (i + 1), device.deviceId)));
+  if (micId && !inputs.some(device => device.deviceId === micId)) {
+    micInput.add(new Option('上次选择的麦克风（暂不可用）', micId));
+  }
+  micInput.value = micId;
+}
+
+function stopMicTest(message) {
+  const test = micTrial;
+  micTrial = null;
+  clearInterval(test?.timer);
+  test?.stream?.getTracks().forEach(track => track.stop());
+  test?.context?.close().catch(() => {});
+  $('micTest').textContent = '开始试音';
+  $('micLevel').value = -60;
+  $('micDb').textContent = '—';
+  if (message) $('micStatus').textContent = message;
+}
+
+$('micCheck').onclick = () => {
+  $('micDialog').showModal();
+  refreshMics().catch(() => {});
+};
+$('micDialog').onclose = () => stopMicTest('开始试音后，用平时唱歌的音量唱几秒。');
+micInput.onchange = () => {
+  micId = micInput.value;
+  localStorage.setItem('recordingMic', micId);
+  stopMicTest('已切换麦克风，点击开始试音。');
+};
+navigator.mediaDevices?.addEventListener('devicechange', () => {
+  if ($('micDialog').open) refreshMics().catch(() => {});
+});
+$('micTest').onclick = async () => {
+  if (micTrial) return stopMicTest('试音已停止。');
+  const test = micTrial = {};
+  $('micTest').textContent = '停止试音';
+  $('micStatus').textContent = '正在打开麦克风…';
+  try {
+    test.stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
+    if (test !== micTrial || !$('micDialog').open) {
+      test.stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    test.context = new AudioContext();
+    const analyser = test.context.createAnalyser();
+    test.context.createMediaStreamSource(test.stream).connect(analyser);
+    await test.context.resume();
+    if (test !== micTrial) return;
+    refreshMics().catch(() => {});
+    test.stream.getAudioTracks()[0].onended = () => stopMicTest('麦克风已断开，请重新选择。');
+    const samples = new Float32Array(analyser.fftSize);
+    function readLevel() {
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0, peak = 0;
+      for (const sample of samples) {
+        sum += sample * sample;
+        peak = Math.max(peak, Math.abs(sample));
+      }
+      const db = 10 * Math.log10(sum / samples.length);
+      $('micLevel').value = Math.max(-60, db);
+      $('micDb').textContent = Number.isFinite(db) ? db.toFixed(1) + ' dBFS' : '−∞ dBFS';
+      $('micStatus').textContent = peak >= .99 ? '接近削波，请降低输入音量或离麦克风远一些。'
+        : db < -55 ? '暂未收到明显声音，请试唱并检查麦克风是否静音。'
+        : db < -38 ? '信号偏弱，可以靠近麦克风再试唱。' : '已收到声音。';
+    }
+    readLevel();
+    test.timer = setInterval(readLevel, 120);
+  } catch (error) {
+    if (test !== micTrial) return;
+    stopMicTest(error.name === 'NotAllowedError' ? '麦克风权限未开启，请在系统或浏览器中允许。'
+      : '麦克风无法使用。请检查连接，或切换到系统默认。');
+    refreshMics().catch(() => {});
+  }
+};
 
 $('record').onclick = async () => {
   if (recorder?.state === 'recording') {
@@ -287,7 +377,7 @@ $('record').onclick = async () => {
   const take = { ...settings, video: $('camera').checked, frames: [] };
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      audio: micConstraints(),
       video: take.video ? { width: 640, height: 480 } : false
     });
     audio ??= new AudioContext();

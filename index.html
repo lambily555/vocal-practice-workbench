@@ -6,6 +6,7 @@
 <button id="fullscreen" type="button" hidden>全屏</button>
 <details class="volume-menu"><summary>音量</summary><div class="volume-panel"><label for="appVolume">播放音量 <output id="volumeValue" for="appVolume">100%</output></label><input id="appVolume" type="range" min="0" max="200" step="5" value="100"></div></details>
 <label><input type="checkbox" id="camera" checked> 摄像头</label>
+<button id="micCheck" aria-haspopup="dialog">收音检查</button>
 <button id="record" class="primary">● 开始录制</button></div></header>
 <main class="workspace"><div class="stage">
 <section class="portrait">
@@ -37,6 +38,13 @@
 <section><h2>频谱 <span>0–5 kHz</span></h2><canvas id="spectrum" width="800" height="160"></canvas><p>可比较同一音高、同一元音的频谱变化。</p></section>
 </aside>
 </main>
+<dialog id="micDialog" aria-labelledby="micTitle">
+<header><h2 id="micTitle">麦克风与收音检查</h2><form method="dialog"><button>关闭</button></form></header>
+<p><label for="micInput">录制麦克风</label> <select id="micInput"><option value="">系统默认</option></select></p>
+<p><button id="micTest">开始试音</button></p>
+<p><meter id="micLevel" aria-label="麦克风输入电平" min="-60" max="0" low="-36" high="-6" optimum="-18" value="-60" style="width:65%"></meter> <output id="micDb">—</output></p>
+<p id="micStatus" role="status">开始试音后，用平时唱歌的音量唱几秒。</p>
+</dialog>
 <dialog id="review" aria-labelledby="reviewTitle"><header><h2 id="reviewTitle">问题与练法</h2><form method="dialog"><button>关闭</button></form></header>
 <p>发声动作结合音高和录像回看。声带开合、肌肉用力和各腔体的贡献，当前设备无法直接判定。</p>
 <div id="findings"></div></dialog>
