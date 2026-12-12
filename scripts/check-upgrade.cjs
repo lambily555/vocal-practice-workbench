@@ -102,7 +102,11 @@ async function exercise(expected) {
     scene.width = 120; scene.height = 80;
     const camera = scene.captureStream(10);
     capture.stream.addTrack(camera.getVideoTracks()[0]);
-    const draw = setInterval(() => scene.getContext('2d').fillRect(0,0,120,80),90);
+    const draw = setInterval(() => {
+      const ctx = scene.getContext('2d');
+      ctx.fillStyle = active?.frames.length > 5 ? '#e29651' : 'black';
+      ctx.fillRect(0,0,120,80);
+    },90);
     navigator.mediaDevices.getUserMedia = async () => capture.stream;
     control('camera').checked = true;
     control('record').click();
@@ -137,6 +141,11 @@ async function exercise(expected) {
     if (String(afterRename) !== String(digest)) throw Error('Renaming changed media');
     for (let i = 0; i < 50 && !$('takeList').querySelector('.take-cover img'); i++) await wait(100);
     if (!$('takeList').querySelector('.take-cover img')) throw Error('Video cover missing');
+    const cover = $('takeList').querySelector('.take-cover img');
+    await cover.decode();
+    const sample = document.createElement('canvas').getContext('2d');
+    sample.drawImage(cover,0,0,1,1);
+    if (sample.getImageData(0,0,1,1).data[0] < 60) throw Error('Video cover is a blank startup frame');
     await $('takeList').querySelector('.take-cover').onclick();
     if (panels.has('library') || current.id !== item.id) throw Error('Video selection failed');
     video.pause();

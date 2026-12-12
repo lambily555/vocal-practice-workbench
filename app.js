@@ -526,7 +526,25 @@ async function showCover(take, button) {
       });
       const image = document.createElement('canvas');
       image.width = 256; image.height = Math.max(1,Math.round(256*preview.videoHeight/preview.videoWidth));
-      image.getContext('2d').drawImage(preview,0,0,image.width,image.height);
+      const ctx = image.getContext('2d', {willReadFrequently:true});
+      for (const offset of [0,.12,.3,.6,1,2,4]) {
+        if (offset >= take.duration) break;
+        if (offset) {
+          await new Promise((resolve,reject) => {
+            const timer = setTimeout(resolve,1500);
+            preview.onseeked = () => { clearTimeout(timer); resolve(); };
+            preview.onerror = () => { clearTimeout(timer); reject(Error('无法读取画面')); };
+            preview.currentTime = offset;
+          });
+        }
+        ctx.drawImage(preview,0,0,image.width,image.height);
+        const pixels = ctx.getImageData(0,0,image.width,image.height).data;
+        let visible = 0;
+        for (let i = 0; i < pixels.length; i += 64) {
+          if (Math.max(pixels[i],pixels[i+1],pixels[i+2]) > 16) visible++;
+        }
+        if (visible > pixels.length/64*.015) break;
+      }
       take.cover = image.toDataURL('image/jpeg',.78);
     }
     const img = document.createElement('img');
