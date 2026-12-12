@@ -150,3 +150,13 @@ dialog header,dialog h2{margin:0}
   .browser-app #chart{min-height:110px}
   .browser-app #keyboard button{height:15px}
 }
+#settingsDialog{width:min(420px,calc(100% - 32px));box-sizing:border-box;padding:20px}
+#settingsDialog header{margin:0 0 8px;align-items:center}
+.setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;border-bottom:1px solid var(--border);font-size:14px}
+.setting-row:has(#fullscreen[hidden]){display:none}
+.volume-adjust{display:flex;align-items:center;gap:6px;max-width:58%}
+.volume-adjust input{min-width:0;width:100px;accent-color:var(--mint)}
+.volume-adjust output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+.setting-row input[type=checkbox]{width:18px;height:18px;accent-color:var(--mint)}
+#settingsDialog details{padding-top:14px}
+#settingsDialog summary{cursor:pointer}
