@@ -307,7 +307,13 @@ $('micCheck').onclick = () => {
   $('micDialog').showModal();
   refreshMics().catch(() => {});
 };
-$('micDialog').onclose = () => stopMicTest('开始试音后，用平时唱歌的音量唱几秒。');
+const micDialog = $('micDialog');
+function closeMicTest() {
+  stopMicTest('开始试音后，用平时唱歌的音量唱几秒。');
+}
+micDialog.querySelector('form').onsubmit = closeMicTest;
+micDialog.oncancel = closeMicTest;
+micDialog.onclose = () => { if (!micDialog.open) closeMicTest(); };
 micInput.onchange = () => {
   micId = micInput.value;
   localStorage.setItem('recordingMic', micId);

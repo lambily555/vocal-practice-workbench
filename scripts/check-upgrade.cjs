@@ -159,10 +159,9 @@ async function exercise(expected) {
       await control('micTest').onclick();
       for (let i = 0; i < 20 && control('micLevel').value < -38; i++) await wait(100);
       if (control('micLevel').value < -38) throw Error('Microphone meter did not detect tone');
-      control('micDialog').close();
-      await wait(100);
-      await context.close();
+      control('micDialog').querySelector('form').requestSubmit();
       if (trial.readyState !== 'ended') throw Error('Microphone test did not release its track');
+      await context.close();
     }
     const renameButton = [...$('takeList').querySelectorAll('button')].find(b => b.textContent === '重命名');
     renameButton.click();
