@@ -107,13 +107,13 @@ async function exercise(expected) {
       ctx.fillStyle = active?.frames.length > 5 ? '#e29651' : 'black';
       ctx.fillRect(0,0,120,80);
     },90);
-    if (control('micCheck')) {
+    if (control('micInput')) {
       control('micInput').add(new Option('测试麦克风','test-mic'));
       control('micInput').value = 'test-mic';
       control('micInput').onchange();
     }
     navigator.mediaDevices.getUserMedia = async constraints => {
-      if (control('micCheck') && constraints.audio.deviceId?.exact !== 'test-mic') throw Error('Selected microphone was not used');
+      if (control('micInput') && constraints.audio.deviceId?.exact !== 'test-mic') throw Error('Selected microphone was not used');
       return capture.stream;
     };
     control('camera').checked = true;
@@ -140,7 +140,7 @@ async function exercise(expected) {
     if (!panels.get('library')?.win || !$('library').open || !$('takeList').textContent.includes('录制 ' + item.number)) {
       throw Error('Recording missing from the library');
     }
-    if (control('micCheck')) {
+    if (control('micInput')) {
       const context = new AudioContext();
       await context.resume();
       const destination = context.createMediaStreamDestination();
@@ -157,14 +157,14 @@ async function exercise(expected) {
         if (constraints.audio.deviceId?.exact !== 'test-mic' || constraints.video) throw Error('Wrong test input');
         return new MediaStream([trial]);
       };
-      control('micCheck').click();
+      control('settings').click();
       await wait(100);
       control('micInput').value = 'test-mic';
       control('micInput').onchange();
       await control('micTest').onclick();
       for (let i = 0; i < 20 && control('micLevel').value < -38; i++) await wait(100);
       if (control('micLevel').value < -38) throw Error('Microphone meter did not detect tone');
-      control('micDialog').querySelector('form').requestSubmit();
+      control('settingsDialog').querySelector('form').requestSubmit();
       if (trial.readyState !== 'ended') throw Error('Microphone test did not release its track');
       await context.close();
     }

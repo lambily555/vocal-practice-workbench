@@ -160,3 +160,4 @@ dialog header,dialog h2{margin:0}
 .setting-row input[type=checkbox]{width:18px;height:18px;accent-color:var(--mint)}
 #settingsDialog details{padding-top:14px}
 #settingsDialog summary{cursor:pointer}
+#micInput{max-width:68%;min-width:0}#micLevel{flex:1;min-width:32px}#micDb{min-width:7ch;text-align:right}#settingsDialog #micStatus{margin:6px 0 12px}

@@ -267,10 +267,10 @@ function lock(value) {
   $('swap').disabled = value || !previous;
   $('feedback').disabled = value || !current;
   $('takeLibrary').disabled = value;
-  $('micCheck').disabled = value;
+  $('micInput').disabled = $('micTest').disabled = value;
 }
 
-$('settings').onclick = () => $('settingsDialog').showModal();
+
 const micInput = $('micInput');
 let micId = localStorage.getItem('recordingMic') || '';
 let micTrial;
@@ -304,11 +304,11 @@ function stopMicTest(message) {
   if (message) $('micStatus').textContent = message;
 }
 
-$('micCheck').onclick = () => {
-  $('micDialog').showModal();
+$('settings').onclick = () => {
+  $('settingsDialog').showModal();
   refreshMics().catch(() => {});
 };
-const micDialog = $('micDialog');
+const micDialog = $('settingsDialog');
 function closeMicTest() {
   stopMicTest('开始试音后，用平时唱歌的音量唱几秒。');
 }
@@ -321,7 +321,7 @@ micInput.onchange = () => {
   stopMicTest('已切换麦克风，点击开始试音。');
 };
 navigator.mediaDevices?.addEventListener('devicechange', () => {
-  if ($('micDialog').open) refreshMics().catch(() => {});
+  if ($('settingsDialog').open) refreshMics().catch(() => {});
 });
 $('micTest').onclick = async () => {
   if (micTrial) return stopMicTest('试音已停止。');
@@ -330,7 +330,7 @@ $('micTest').onclick = async () => {
   $('micStatus').textContent = '正在打开麦克风…';
   try {
     test.stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
-    if (test !== micTrial || !$('micDialog').open) {
+    if (test !== micTrial || !$('settingsDialog').open) {
       test.stream.getTracks().forEach(track => track.stop());
       return;
     }
