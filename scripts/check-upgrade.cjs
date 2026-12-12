@@ -107,6 +107,11 @@ async function exercise(expected) {
       ctx.fillStyle = active?.frames.length > 5 ? '#e29651' : 'black';
       ctx.fillRect(0,0,120,80);
     },90);
+    if (control('micCheck')) {
+      control('micInput').add(new Option('测试麦克风','test-mic'));
+      control('micInput').value = 'test-mic';
+      control('micInput').onchange();
+    }
     navigator.mediaDevices.getUserMedia = async constraints => {
       if (control('micCheck') && constraints.audio.deviceId?.exact !== 'test-mic') throw Error('Selected microphone was not used');
       return capture.stream;
