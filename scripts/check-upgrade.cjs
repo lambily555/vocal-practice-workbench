@@ -204,7 +204,13 @@ async function desktop() {
   const args = [path.join(bundle, 'app', 'main.cjs')];
   unpack(oldZip, install);
   const old = await launch(executable, args, 9324, 'studio://local/index.html');
-  unpack(candidateZip, install);
+  for (let attempt = 0; ; attempt++) {
+    try { unpack(candidateZip, install); break; }
+    catch (error) {
+      if (attempt >= 4 || !/being used by another process/i.test(String(error.stderr))) throw error;
+      await wait(1500);
+    }
+  }
   await launch(executable, args, 9324, 'studio://local/index.html', old);
   console.log('Windows: recording retained with identical bytes and playable after in-place upgrade.');
 }
