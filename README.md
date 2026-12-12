@@ -27,6 +27,8 @@ npm start
 
 ## 发布新版
 
-将源码提交到 `main` 后，从 GitHub Actions 运行「发布网页版和 Windows」。仅检查时保持发布选项关闭。正式发布时填写新标签并勾选发布。
+触发 GitHub Actions 前，先在本机下载上一发布版的 Windows ZIP，用 `scripts/build-windows.ps1` 打包候选版，然后运行 `node scripts/check-upgrade.cjs <上一版标签> <上一版ZIP> <候选版ZIP>`。确认 Windows 和网页升级回放都通过。若修改了测试代码，使用修改后的脚本重新跑完本机预检。
+
+本机预检通过后，将源码提交到 `main`，从 GitHub Actions 运行「发布网页版和 Windows」。仅检查时保持发布选项关闭。正式发布时填写新标签并勾选发布。
 
 流程先用上次发布的版本生成测试录制，再用新版本验证副本列表、录制校验值和回放。两项通过后才部署网页。公开网页所有运行文件的校验值通过后，才上传已经验证的 Windows ZIP。测试使用独立数据目录。
