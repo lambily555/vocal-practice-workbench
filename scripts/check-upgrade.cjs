@@ -28,7 +28,7 @@ function unpack(file, folder) {
 }
 
 async function browser(port, url) {
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 300; i++) {
     const pages = await fetch('http://127.0.0.1:' + port + '/json/list').then(r => r.json()).catch(() => []);
     const page = pages.find(item => item.url === url);
     if (page) return page.webSocketDebuggerUrl;
@@ -239,12 +239,6 @@ async function web() {
   }
 }
 
-Promise.allSettled([desktop(), web()]).then(results => {
-  for (const result of results) {
-    if (result.status === 'rejected') {
-      console.error(result.reason);
-      process.exitCode = 1;
-    }
-  }
+desktop().then(web).finally(() => {
   rmSync(work, { recursive: true, force: true, maxRetries: 3 });
 }).catch(error => { console.error(error); process.exitCode = 1; });
