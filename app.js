@@ -816,15 +816,17 @@ function chart(take, time, axisCenter) {
 }
 
 function drawTract(motion) {
-  const [ctx, , height] = canvas('tract');
+  const [ctx, width, height] = canvas('tract');
   const tracked = motion?.ratio != null;
   const opening = Math.min(38, (motion?.ratio ?? 0) * 110);
   const jawDrop = Math.max(-7, Math.min(26, (motion?.jawShift ?? 0) * 90));
   const moving = tracked ? '#82e2be' : '#a2b3ae';
   $('tractStatus').textContent = tracked ? '相对唇开度 ' + Math.round(motion.ratio * 100) + '%' : '等待人像';
   ctx.save();
-  ctx.translate(-14, (height - 330) / 2 + 23);
+  ctx.translate(width / 2, height / 2);
   ctx.scale(1.1, 1.1);
+  // Center the head and neck silhouette independently of its callouts.
+  ctx.translate(-154, -145);
 
   function shape(outline, stroke, fill) {
     const path = new Path2D(outline);
