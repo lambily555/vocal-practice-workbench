@@ -988,10 +988,10 @@ axisCanvas.onpointermove = event => {
 };
 axisCanvas.onpointercancel = () => { dragAxis = null; };
 axisCanvas.onpointerup = event => {
-  if (dragAxis && !dragAxis.moved && pianoOpen && event.offsetX >= 34 && event.offsetX < 80) {
+  if (dragAxis && !dragAxis.moved && pianoOpen && event.offsetX >= 0 && event.offsetX < 80 && event.offsetY < axisCanvas.clientHeight - 15) {
     const position = dragAxis.center + 6 - (event.offsetY - 7) * 12 / (axisCanvas.clientHeight - 27);
     let note = Math.round(position);
-    if (event.offsetX < 49 && noteName(note).includes('♯')) note += position >= note ? 1 : -1;
+    if (event.offsetX >= 38 && noteName(note).includes('♯')) note += position >= note ? 1 : -1;
     if (note >= 21 && note <= 108) sound([note], true);
   }
   dragAxis = null;
@@ -1021,23 +1021,43 @@ function chart(take, time, axisCenter) {
   const y = n => 7 + (notes[1] - n) / (notes[1] - notes[0]) * (height - 27);
   ctx.font = free ? Math.min(13, Math.max(8, Math.floor((height - 27) / 12))) + 'px sans-serif' : '13px sans-serif';
   if (pianoOpen) {
-    ctx.fillStyle = '#e2ece8';
-    ctx.fillRect(34, 0, 44, height - 15);
+    ctx.fillStyle = '#f4f7f6';
+    ctx.fillRect(0, 0, left, height - 15);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, left, height - 15);
+    ctx.clip();
+    const step = (height - 27) / 12;
+    for (let n = notes[0]; n <= notes[1]; n++) {
+      if (noteName(n).includes('♯')) continue;
+      const previousSharp = noteName(n - 1).includes('♯');
+      ctx.fillStyle = '#32403f';
+      ctx.fillRect(0, Math.round(y(n) + step * (previousSharp ? 1 : .5)), left, 1);
+      ctx.fillStyle = n === 60 ? '#00644c' : '#435153';
+      ctx.textAlign = 'right';
+      ctx.font = Math.min(13, Math.max(8, step)) + 'px sans-serif';
+      ctx.fillText(noteName(n), left - 5, y(n) + 4);
+      if (n === 60 && step >= 12) {
+        ctx.font = '10px sans-serif';
+        ctx.fillText('中央C', 35, y(n) + 3);
+      }
+    }
+    ctx.fillStyle = '#0a1011';
+    for (let n = notes[0]; n <= notes[1]; n++) {
+      if (!noteName(n).includes('♯')) continue;
+      ctx.beginPath();
+      ctx.roundRect(-4, y(n) - step / 2, 42, step, 4);
+      ctx.fill();
+    }
+    ctx.restore();
   }
   let lastLabel = Infinity;
   for (let n = Math.ceil(notes[0]); n <= notes[1]; n++) {
     const sharp = noteName(n).includes('♯');
-    if (pianoOpen) {
-      const step = (height - 27) / 12;
-      ctx.fillStyle = '#101618';
-      if (sharp) ctx.fillRect(49, y(n)-step/2, 29, step);
-      const previousSharp = noteName(n-1).includes('♯');
-      if (!sharp) ctx.fillRect(34, y(n)+step*(previousSharp ? 1 : .5), 44, 1);
-    }
     if (sharp || lastLabel - y(n) < (free ? 8 : 13)) continue;
     lastLabel = y(n);
     ctx.fillStyle = '#a2b3ae';
-    ctx.fillText(noteName(n), 2, y(n) + 4);
+    if (!pianoOpen) ctx.fillText(noteName(n), 2, y(n) + 4);
     trace(ctx, [[left, y(n)], [width, y(n)]], '#303c39');
   }
   if (take.mode === 'note') trace(ctx, [[x(start), y(take.root)], [x(end), y(take.root)]], '#d5b773', true);
