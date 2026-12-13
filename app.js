@@ -269,6 +269,7 @@ function lock(value) {
   $('takeLibrary').disabled = value;
   $('micInput').disabled = $('micTest').disabled = value;
   $('micGain').disabled = value;
+  $('micNoise').disabled = value;
 }
 
 
@@ -276,6 +277,15 @@ const micInput = $('micInput');
 let micId = localStorage.getItem('recordingMic') || '';
 let micTrial;
 const micGain = $('micGain');
+const micNoise = $('micNoise');
+micNoise.checked = localStorage.getItem('micNoise') !== 'off';
+micNoise.onchange = () => {
+  localStorage.setItem('micNoise', micNoise.checked ? 'on' : 'off');
+  if (micTrial) {
+    stopMicTest();
+    $('micTest').click();
+  }
+};
 function updateMicGain() {
   const db = micGain.valueAsNumber;
   $('micGainValue').textContent = (db > 0 ? '+' : '') + db + ' dB';
@@ -295,12 +305,20 @@ micGain.oninput = () => {
 function inputGain(context, source) {
   const gain = context.createGain();
   gain.gain.value = 10 ** (micGain.valueAsNumber / 20);
-  source.connect(gain);
+  if (micNoise.checked) {
+    const filter = context.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 55;
+    filter.Q.value = -3;
+    source.connect(filter).connect(gain);
+  } else {
+    source.connect(gain);
+  }
   return gain;
 }
 function micConstraints() {
   return {
-    echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+    echoCancellation: false, noiseSuppression: micNoise.checked, autoGainControl: false,
     ...(micId ? { deviceId: { exact: micId } } : {})
   };
 }

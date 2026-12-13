@@ -179,13 +179,35 @@ async function exercise(expected) {
         {kind:'audioinput',deviceId:'test-mic',label:'测试麦克风'}
       ];
       navigator.mediaDevices.getUserMedia = async constraints => {
-        if (constraints.audio.deviceId?.exact !== 'test-mic' || constraints.video) throw Error('Wrong test input');
+        if (constraints.audio.deviceId?.exact !== 'test-mic' || constraints.video || !constraints.audio.noiseSuppression) throw Error('Wrong test input');
         return new MediaStream([trial]);
       };
       control('settings').click();
       await wait(100);
       control('micInput').value = 'test-mic';
       control('micInput').onchange();
+      const offline = new OfflineAudioContext(1, 48000, 48000);
+      const signal = offline.createBuffer(1, 48000, 48000);
+      const data = signal.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        const phase = 2 * Math.PI * i / 48000;
+        data[i] = .003 * Math.sin(20 * phase) + .002 * Math.sin(220 * phase);
+      }
+      const source = offline.createBufferSource();
+      source.buffer = signal;
+      inputGain(offline, source).connect(offline.destination);
+      source.start();
+      const rendered = (await offline.startRendering()).getChannelData(0);
+      function amplitude(hz, start) {
+        let x = 0, y = 0;
+        for (let i = start; i < start + 4800; i++) {
+          const angle = 2 * Math.PI * hz * i / 48000;
+          x += rendered[i] * Math.cos(angle);
+          y += rendered[i] * Math.sin(angle);
+        }
+        return Math.hypot(x,y) / 2400;
+      }
+      if (amplitude(20,4800) > .0005 || amplitude(220,0) < .0018 || amplitude(220,43200) < .0018) throw Error('Input filter regression');
       await control('micTest').onclick();
       for (let i = 0; i < 20 && control('micLevel').value < -38; i++) await wait(100);
       if (control('micLevel').value < -38) throw Error('Microphone meter did not detect tone');
