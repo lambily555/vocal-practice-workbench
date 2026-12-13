@@ -987,15 +987,59 @@ axisCanvas.onpointermove = event => {
   if (dragAxis.moved) scrollAxis(dragAxis.center + delta * 12 / (axisCanvas.clientHeight - 27));
 };
 axisCanvas.onpointercancel = () => { dragAxis = null; };
-axisCanvas.onpointerup = event => {
-  if (dragAxis && !dragAxis.moved && pianoOpen && event.offsetX >= 0 && event.offsetX < 80 && event.offsetY < axisCanvas.clientHeight - 15) {
-    const position = dragAxis.center + 6 - (event.offsetY - 7) * 12 / (axisCanvas.clientHeight - 27);
-    let note = Math.round(position);
-    if (event.offsetX >= 38 && noteName(note).includes('♯')) note += position >= note ? 1 : -1;
-    if (note >= 21 && note <= 108) sound([note], true);
+axisCanvas.onpointerup = () => { dragAxis = null; };
+const pianoKeys = document.createElement('div');
+pianoKeys.className = 'axis-piano';
+pianoKeys.hidden = true;
+pianoKeys.setAttribute('role', 'group');
+pianoKeys.setAttribute('aria-label', '竖向钢琴键盘');
+axisCanvas.parentElement.classList.add('piano-host');
+axisCanvas.after(pianoKeys);
+pianoKeys.onwheel = event => {
+  event.preventDefault();
+  scrollAxis(visibleCenter - Math.sign(event.deltaY));
+};
+pianoKeys.onpointerdown = event => {
+  dragAxis = {top:event.clientY, center:visibleCenter, moved:false};
+};
+pianoKeys.onpointermove = axisCanvas.onpointermove;
+pianoKeys.onpointercancel = axisCanvas.onpointercancel;
+pianoKeys.onclick = event => {
+  if (!dragAxis?.moved && event.target.closest('button')) {
+    sound([Number(event.target.closest('button').dataset.note)], true);
   }
   dragAxis = null;
 };
+let pianoLayout = '';
+function renderAxisPiano(height, center) {
+  pianoKeys.hidden = !pianoOpen;
+  if (!pianoOpen) return;
+  pianoKeys.style.top = axisCanvas.offsetTop + 'px';
+  pianoKeys.style.left = axisCanvas.offsetLeft + 'px';
+  pianoKeys.style.height = height - 15 + 'px';
+  const layout = center + '/' + height;
+  if (pianoLayout === layout) return;
+  pianoLayout = layout;
+  pianoKeys.replaceChildren();
+  const step = (height - 27) / 12;
+  const y = note => 7 + (center + 6 - note) * step;
+  for (let note = Math.min(108, center + 7); note >= Math.max(21, center - 7); note--) {
+    const name = noteName(note);
+    const black = name.includes('♯');
+    const above = note < 108 && noteName(note + 1).includes('♯') ? 1 : .5;
+    const below = note > 21 && noteName(note - 1).includes('♯') ? 1 : .5;
+    const key = document.createElement('button');
+    key.type = 'button';
+    key.dataset.note = note;
+    key.className = black ? 'black-key' : 'white-key';
+    key.setAttribute('aria-label', name);
+    if (!black) key.textContent = note === 60 ? '中央 C4' : name;
+    key.style.top = y(note) - step * (black ? .36 : above) + 'px';
+    key.style.height = step * (black ? .72 : above + below) + 'px';
+    pianoKeys.append(key);
+  }
+}
+
 function chart(take, time, axisCenter) {
   const [ctx, width, height] = plotCanvas('chart');
   const other = active ? current : previous;
@@ -1020,37 +1064,7 @@ function chart(take, time, axisCenter) {
   const x = t => left + (t - start) / span * (width - left - 17);
   const y = n => 7 + (notes[1] - n) / (notes[1] - notes[0]) * (height - 27);
   ctx.font = free ? Math.min(13, Math.max(8, Math.floor((height - 27) / 12))) + 'px sans-serif' : '13px sans-serif';
-  if (pianoOpen) {
-    ctx.fillStyle = '#f4f7f6';
-    ctx.fillRect(0, 0, left, height - 15);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, left, height - 15);
-    ctx.clip();
-    const step = (height - 27) / 12;
-    for (let n = notes[0]; n <= notes[1]; n++) {
-      if (noteName(n).includes('♯')) continue;
-      const previousSharp = noteName(n - 1).includes('♯');
-      ctx.fillStyle = '#32403f';
-      ctx.fillRect(0, Math.round(y(n) + step * (previousSharp ? 1 : .5)), left, 1);
-      ctx.fillStyle = n === 60 ? '#00644c' : '#435153';
-      ctx.textAlign = 'right';
-      ctx.font = Math.min(13, Math.max(8, step)) + 'px sans-serif';
-      ctx.fillText(noteName(n), left - 5, y(n) + 4);
-      if (n === 60 && step >= 12) {
-        ctx.font = '10px sans-serif';
-        ctx.fillText('中央C', 35, y(n) + 3);
-      }
-    }
-    ctx.fillStyle = '#0a1011';
-    for (let n = notes[0]; n <= notes[1]; n++) {
-      if (!noteName(n).includes('♯')) continue;
-      ctx.beginPath();
-      ctx.roundRect(-4, y(n) - step / 2, 42, step, 4);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
+  renderAxisPiano(height, center);
   let lastLabel = Infinity;
   for (let n = Math.ceil(notes[0]); n <= notes[1]; n++) {
     const sharp = noteName(n).includes('♯');
