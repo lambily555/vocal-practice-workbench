@@ -251,7 +251,8 @@ async function exercise(expected) {
     toneGain.connect(meter);
     const waveform = new Float32Array(meter.fftSize);
     control('axisKeys').click();
-    for (const note of [60, 61]) {
+    for (const note of [21, 36, 60, 61, 84, 108]) {
+      scrollAxis(note);
       const key = document.querySelector('.axis-piano button[data-note="' + note + '"]');
       if (!key) throw Error('Piano key missing');
       key.click();

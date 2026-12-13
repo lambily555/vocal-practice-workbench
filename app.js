@@ -108,7 +108,7 @@ for (let note = 60; note <= 83; note++) {
     const selected = Number(key.dataset.note);
     $('target').value = selected;
     updateSetup();
-    sound([selected]);
+    sound([selected], true);
   }, $('keyboard'));
   key.dataset.note = note;
   if (noteName(note).includes('♯')) key.className = 'sharp';
@@ -140,22 +140,48 @@ async function sound(notes, piano = false) {
   applyVolume();
   notes.forEach((note, index) => {
     const start = audio.currentTime + index + 0.02;
-    const oscillator = audio.createOscillator();
     if (piano) {
-      const harmonics = new Float32Array([0,1,.55,.28,.16,.09,.05,.025]);
-      oscillator.setPeriodicWave(audio.createPeriodicWave(new Float32Array(harmonics.length), harmonics));
+      soundPiano(note, start);
+      return;
     }
+    const oscillator = audio.createOscillator();
     const gain = audio.createGain();
     oscillator.frequency.value = frequency(note);
     gain.gain.setValueAtTime(0, start);
-    gain.gain.linearRampToValueAtTime(0.16, start + (piano ? .005 : .025));
-    if (piano) gain.gain.exponentialRampToValueAtTime(.003, start + .82);
+    gain.gain.linearRampToValueAtTime(0.16, start + .025);
     gain.gain.linearRampToValueAtTime(0, start + 0.84);
     oscillator.connect(gain).connect(toneGain);
     oscillator.start(start);
     oscillator.stop(start + 0.86);
   });
   toneUntil = performance.now() + notes.length * 1000;
+}
+function soundPiano(note, start) {
+  const hz = frequency(note);
+  const bass = hz < 131;
+  const treble = hz >= 1046;
+  // Keep bass audible on small speakers through its upper partials.
+  const levels = bass ? [.075, .095, .07, .04, .022, .012]
+    : treble ? [.12, .025, .008]
+    : [.14, .06, .026, .014, .007];
+  levels.forEach((level, index) => {
+    const harmonic = index + 1;
+    const partial = hz * harmonic * Math.sqrt(1 + .00015 * (harmonic ** 2 - 1));
+    if (partial >= audio.sampleRate * .45) return;
+    const oscillator = audio.createOscillator();
+    const envelope = audio.createGain();
+    const decay = (treble ? .26 : bass ? .83 : .59) / Math.sqrt(harmonic);
+    oscillator.frequency.value = partial;
+    envelope.gain.setValueAtTime(0, start);
+    envelope.gain.linearRampToValueAtTime(level, start + .009);
+    envelope.gain.exponentialRampToValueAtTime(level * .25, start + .045);
+    envelope.gain.exponentialRampToValueAtTime(.0002, start + decay);
+    envelope.gain.linearRampToValueAtTime(0, start + decay + .02);
+    oscillator.connect(envelope).connect(toneGain);
+    oscillator.onended = () => { oscillator.disconnect(); envelope.disconnect(); };
+    oscillator.start(start);
+    oscillator.stop(start + decay + .025);
+  });
 }
 let toneUntil = 0;
 
