@@ -162,7 +162,7 @@ dialog header,dialog h2{margin:0}
 #settingsDialog summary{cursor:pointer}
 #micInput{max-width:68%;min-width:0}#micLevel{flex:1;min-width:32px}#micDb{min-width:7ch;text-align:right}#settingsDialog #micStatus{margin:6px 0 12px}
 .piano-host{position:relative}
-.axis-piano{position:absolute;z-index:1;width:80px;overflow:hidden;background:#202a2c;touch-action:pan-x}
+.axis-piano{position:absolute;z-index:1;width:60px;overflow:hidden;background:#202a2c;touch-action:pan-x}
 .axis-piano[hidden]{display:none}
 .axis-piano button{position:absolute;left:0;padding:0 5px;border:0;cursor:pointer;font-size:11px;line-height:1}
 .axis-piano .white-key{width:100%;border-bottom:1px solid #303b3d;border-radius:0 4px 4px 0;background:linear-gradient(90deg,#cbd6d3,#f8faf9 22%,#eef3f1);box-shadow:inset -3px 0 #a3b1ae;color:#314246;text-align:right}

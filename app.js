@@ -971,12 +971,12 @@ $('axisFollow').onclick = () => {
 };
 axisCanvas.style.touchAction = 'pan-x';
 axisCanvas.onwheel = event => {
-  if (event.offsetX > (pianoOpen ? 80 : 40)) return;
+  if (event.offsetX > (pianoOpen ? 60 : 40)) return;
   event.preventDefault();
   scrollAxis(visibleCenter - Math.sign(event.deltaY));
 };
 axisCanvas.onpointerdown = event => {
-  if (event.offsetX >= (pianoOpen ? 80 : 40)) return;
+  if (event.offsetX >= (pianoOpen ? 60 : 40)) return;
   axisCanvas.setPointerCapture(event.pointerId);
   dragAxis = {top:event.clientY, center:visibleCenter, moved:false};
 };
@@ -1060,7 +1060,7 @@ function chart(take, time, axisCenter) {
       notes[1] = Math.max(notes[1], note + 1);
     }
   }
-  const left = pianoOpen ? 80 : 40;
+  const left = pianoOpen ? 60 : 40;
   const x = t => left + (t - start) / span * (width - left - 17);
   const y = n => 7 + (notes[1] - n) / (notes[1] - notes[0]) * (height - 27);
   ctx.font = free ? Math.min(13, Math.max(8, Math.floor((height - 27) / 12))) + 'px sans-serif' : '13px sans-serif';
