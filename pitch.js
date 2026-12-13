@@ -4,7 +4,7 @@ function pitch(samples, rate) {
   for (let i = 0; i < size; i++) energy += samples[i] ** 2;
   if (energy / size < 0.000025) return null;
   const maxLag = Math.min(size, Math.floor(rate / 65));
-  const minLag = Math.floor(rate / 1200);
+  const minLag = Math.max(2, Math.floor(rate / 3200));
   const difference = new Float32Array(maxLag + 1);
   let sum = 0;
   for (let lag = 1; lag <= maxLag; lag++) {
@@ -14,11 +14,12 @@ function pitch(samples, rate) {
     difference[lag] = sum ? error * lag / sum : 1;
   }
   for (let lag = minLag; lag < maxLag - 1; lag++) {
-    if (difference[lag] >= 0.15) continue;
+    if (difference[lag] >= 0.15 || difference[lag] > difference[lag - 1]) continue;
     while (lag < maxLag - 1 && difference[lag + 1] < difference[lag]) lag++;
     const [a, b, c] = difference.subarray(lag - 1, lag + 2);
     const offset = (a - c) / (2 * (a - 2 * b + c));
-    return rate / (lag + (Number.isFinite(offset) ? offset : 0));
+    const hz = rate / (lag + (Number.isFinite(offset) ? Math.max(-.5, Math.min(.5, offset)) : 0));
+    if (hz <= 3200) return hz;
   }
   return null;
 }

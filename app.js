@@ -316,6 +316,19 @@ function inputGain(context, source) {
   }
   return gain;
 }
+function protectPeaks(context, gain) {
+  // Allow headroom before WaveShaper clamps its input to [-1, 1].
+  const headroom = context.createGain();
+  headroom.gain.value = 1 / 32;
+  const limiter = context.createWaveShaper();
+  limiter.curve = Float32Array.from({length: 16385}, (_, i) => {
+    const x = (i - 8192) / 256;
+    const magnitude = Math.abs(x);
+    return magnitude <= .65 ? x : Math.sign(x) * (.65 + .28 * Math.tanh((magnitude - .65) / .28));
+  });
+  gain.connect(headroom).connect(limiter);
+  return limiter;
+}
 function micConstraints() {
   return {
     echoCancellation: false, noiseSuppression: micNoise.checked, autoGainControl: false,
@@ -439,7 +452,8 @@ $('record').onclick = async () => {
     const gain = inputGain(audio, source);
     gain.connect(analyser);
     const output = audio.createMediaStreamDestination();
-    gain.connect(output);
+    const limited = protectPeaks(audio, gain);
+    limited.connect(output);
     recorder = new MediaRecorder(new MediaStream([...output.stream.getAudioTracks(), ...stream.getVideoTracks()]));
     const chunks = [];
     recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
@@ -447,6 +461,7 @@ $('record').onclick = async () => {
       clearInterval(timer);
       source.disconnect();
       gain.disconnect();
+      limited.disconnect();
       output.stream.getAudioTracks().forEach(track => track.stop());
       stream.getTracks().forEach(track => track.stop());
       active = null;
@@ -624,6 +639,35 @@ function renderTakeList() {
       observer.observe(cover);
     }
     makeButton('回看', selectTake, actions);
+    makeButton('重测音高', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = '分析中…';
+      try {
+        const bytes = take.url ? await (await fetch(take.url)).arrayBuffer()
+          : new Uint8Array(await recordingStore.audio(take.id)).buffer;
+        const decoder = new OfflineAudioContext(1, 1, 48000);
+        const buffer = await decoder.decodeAudioData(bytes);
+        const samples = buffer.getChannelData(0);
+        const result = {mode: take.mode, frames: []};
+        for (const frame of take.frames) {
+          const end = Math.round(frame.time * buffer.sampleRate);
+          const hz = end >= 2048 && end <= samples.length
+            ? pitch(samples.subarray(end - 2048, end), buffer.sampleRate) : frame.hz;
+          result.frames.push({...frame, hz, axisCenter: followPitch(result, hz)});
+          if (result.frames.length % 80 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        if (!takes.includes(take) || working) return;
+        take.frames = result.frames;
+        await selectTake();
+        $('status').textContent = '已按原音轨重测音高，本次打开期间有效。';
+      } catch {
+        button.textContent = '重测失败，重试';
+      } finally {
+        button.disabled = false;
+        if (button.textContent === '分析中…') button.textContent = '重测音高';
+      }
+    }, actions);
     if (!take.saved) makeButton('重试保存', async event => {
       event.currentTarget.disabled = true;
       try {
