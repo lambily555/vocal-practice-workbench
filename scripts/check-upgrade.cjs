@@ -239,6 +239,28 @@ async function exercise(expected) {
 
     }
 
+    control('appVolume').value = 100;
+    control('appVolume').oninput();
+    audio ??= new AudioContext();
+    await audio.resume();
+    if (!toneGain) {
+      toneGain = audio.createGain();
+      toneGain.connect(audio.destination);
+    }
+    const meter = audio.createAnalyser();
+    toneGain.connect(meter);
+    const waveform = new Float32Array(meter.fftSize);
+    control('axisKeys').click();
+    for (const note of [60, 61]) {
+      const key = document.querySelector('.axis-piano button[data-note="' + note + '"]');
+      if (!key) throw Error('Piano key missing');
+      key.click();
+      await wait(120);
+      meter.getFloatTimeDomainData(waveform);
+      if (!waveform.some(value => Math.abs(value) > .01)) throw Error('Silent piano key ' + note);
+      await wait(850);
+    }
+    toneGain.disconnect(meter);
   }
   return result;
 }

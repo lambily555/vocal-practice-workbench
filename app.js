@@ -127,9 +127,16 @@ function targetAt(take, time) {
 
 async function sound(notes, piano = false) {
   if (working || !notes.length) return;
+  if (Number($('appVolume').value) === 0) {
+    $('status').textContent = '播放音量为 0%，请在设置中调高后试听。';
+    return;
+  }
   audio ??= new AudioContext();
   await audio.resume();
-  if (!toneGain) toneGain = audio.createGain().connect(audio.destination);
+  if (!toneGain) {
+    toneGain = audio.createGain();
+    toneGain.connect(audio.destination);
+  }
   applyVolume();
   notes.forEach((note, index) => {
     const start = audio.currentTime + index + 0.02;
@@ -949,7 +956,7 @@ function trace(context, points, color, dashed = false) {
 }
 
 let manualCenter = null, visibleCenter = 61, pianoOpen = false, dragAxis = null;
-const axisHalfSpan = () => pianoOpen ? 12 : 6;
+const axisHalfSpan = () => pianoOpen ? 10 : 6;
 const axisCanvas = $('chart');
 function redrawAxis() {
   const time = active ? active.frames.at(-1)?.time ?? 0 : video.currentTime;
@@ -1001,16 +1008,28 @@ pianoKeys.onwheel = event => {
   scrollAxis(visibleCenter - Math.sign(event.deltaY));
 };
 pianoKeys.onpointerdown = event => {
-  dragAxis = {top:event.clientY, center:visibleCenter, moved:false};
+  const key = event.target.closest('button');
+  if (!key || event.button !== 0) return;
+  pianoKeys.setPointerCapture(event.pointerId);
+  dragAxis = {top:event.clientY, center:visibleCenter, moved:false, note:Number(key.dataset.note)};
 };
 pianoKeys.onpointermove = axisCanvas.onpointermove;
 pianoKeys.onpointercancel = axisCanvas.onpointercancel;
-pianoKeys.onclick = event => {
-  if (!dragAxis?.moved && event.target.closest('button')) {
-    sound([Number(event.target.closest('button').dataset.note)], true);
-  }
+pianoKeys.onlostpointercapture = axisCanvas.onpointercancel;
+pianoKeys.onpointerup = () => {
+  const gesture = dragAxis;
   dragAxis = null;
+  if (gesture && !gesture.moved) playPianoKey(gesture.note);
 };
+pianoKeys.onclick = event => {
+  const key = event.target.closest('button');
+  if (event.detail === 0 && key) playPianoKey(Number(key.dataset.note));
+};
+function playPianoKey(note) {
+  sound([note], true).catch(() => {
+    $('status').textContent = '琴键声音未能播放，请重试。';
+  });
+}
 let pianoLayout = '';
 function renderAxisPiano(height, center) {
   pianoKeys.hidden = !pianoOpen;
