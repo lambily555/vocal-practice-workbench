@@ -949,13 +949,14 @@ function trace(context, points, color, dashed = false) {
 }
 
 let manualCenter = null, visibleCenter = 61, pianoOpen = false, dragAxis = null;
+const axisHalfSpan = () => pianoOpen ? 12 : 6;
 const axisCanvas = $('chart');
 function redrawAxis() {
   const time = active ? active.frames.at(-1)?.time ?? 0 : video.currentTime;
   paint(active ?? current, time);
 }
 function scrollAxis(center) {
-  manualCenter = Math.max(27, Math.min(102, Math.round(center)));
+  manualCenter = Math.max(21 + axisHalfSpan(), Math.min(108 - axisHalfSpan(), Math.round(center)));
   $('axisFollow').hidden = false;
   redrawAxis();
 }
@@ -971,12 +972,12 @@ $('axisFollow').onclick = () => {
 };
 axisCanvas.style.touchAction = 'pan-x';
 axisCanvas.onwheel = event => {
-  if (event.offsetX > (pianoOpen ? 60 : 40)) return;
+  if (event.offsetX > (pianoOpen ? 80 : 40)) return;
   event.preventDefault();
   scrollAxis(visibleCenter - Math.sign(event.deltaY));
 };
 axisCanvas.onpointerdown = event => {
-  if (event.offsetX >= (pianoOpen ? 60 : 40)) return;
+  if (event.offsetX >= (pianoOpen ? 80 : 40)) return;
   axisCanvas.setPointerCapture(event.pointerId);
   dragAxis = {top:event.clientY, center:visibleCenter, moved:false};
 };
@@ -984,7 +985,7 @@ axisCanvas.onpointermove = event => {
   if (!dragAxis) return;
   const delta = event.clientY - dragAxis.top;
   if (Math.abs(delta) > 4) dragAxis.moved = true;
-  if (dragAxis.moved) scrollAxis(dragAxis.center + delta * 12 / (axisCanvas.clientHeight - 27));
+  if (dragAxis.moved) scrollAxis(dragAxis.center + delta * (2 * axisHalfSpan()) / (axisCanvas.clientHeight - 27));
 };
 axisCanvas.onpointercancel = () => { dragAxis = null; };
 axisCanvas.onpointerup = () => { dragAxis = null; };
@@ -1021,9 +1022,10 @@ function renderAxisPiano(height, center) {
   if (pianoLayout === layout) return;
   pianoLayout = layout;
   pianoKeys.replaceChildren();
-  const step = (height - 27) / 12;
-  const y = note => 7 + (center + 6 - note) * step;
-  for (let note = Math.min(108, center + 7); note >= Math.max(21, center - 7); note--) {
+  const half = axisHalfSpan();
+  const step = (height - 27) / (2 * half);
+  const y = note => 7 + (center + half - note) * step;
+  for (let note = Math.min(108, center + half + 1); note >= Math.max(21, center - half - 1); note--) {
     const name = noteName(note);
     const black = name.includes('♯');
     const above = note < 108 && noteName(note + 1).includes('♯') ? 1 : .5;
@@ -1049,9 +1051,10 @@ function chart(take, time, axisCenter) {
   const start = live ? Math.max(0, end - 12) : 0;
   const span = end - start;
   const free = take.mode === 'free';
-  const center = Math.max(27, Math.min(102, manualCenter ?? (free ? axisCenter ?? 61 : take.root + 1)));
+  const half = axisHalfSpan();
+  const center = Math.max(21 + half, Math.min(108 - half, manualCenter ?? (free ? axisCenter ?? 61 : take.root + 1)));
   visibleCenter = center;
-  const notes = [center - 6, center + 6];
+  const notes = [center - half, center + half];
   if (!free && manualCenter === null && !pianoOpen) {
     for (const item of [take, comparison]) for (const frame of item?.frames ?? []) {
       if (!frame.hz || frame.time < start || frame.time > end) continue;
@@ -1060,7 +1063,7 @@ function chart(take, time, axisCenter) {
       notes[1] = Math.max(notes[1], note + 1);
     }
   }
-  const left = pianoOpen ? 60 : 40;
+  const left = pianoOpen ? 80 : 40;
   const x = t => left + (t - start) / span * (width - left - 17);
   const y = n => 7 + (notes[1] - n) / (notes[1] - notes[0]) * (height - 27);
   ctx.font = free ? Math.min(13, Math.max(8, Math.floor((height - 27) / 12))) + 'px sans-serif' : '13px sans-serif';
