@@ -140,6 +140,31 @@ async function exercise(expected) {
     if (!panels.get('library')?.win || !$('library').open || !$('takeList').textContent.includes('录制 ' + item.number)) {
       throw Error('Recording missing from the library');
     }
+    const oldRow = [...$('takeList').querySelectorAll('article')].find(row => row.textContent.includes('录制 ' + item.number));
+    const renameButton = [...oldRow.querySelectorAll('button')].find(b => b.textContent === '重命名');
+    renameButton.click();
+    $('takeList').querySelector('input').value = '升级回放测试';
+    await [...$('takeList').querySelectorAll('button')].find(b => b.textContent === '保存名称').onclick();
+    if ((await recordingStore.list())[0].name !== '升级回放测试') throw Error('Rename was not saved');
+    const afterRename = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await recordingStore.audio(item.id))));
+    if (String(afterRename) !== String(digest)) throw Error('Renaming changed media');
+    for (let i = 0; i < 50 && !$('takeList').querySelector('.take-cover img'); i++) await wait(100);
+    if (!$('takeList').querySelector('.take-cover img')) throw Error('Video cover missing');
+    const cover = $('takeList').querySelector('.take-cover img');
+    await cover.decode();
+    const sample = document.createElement('canvas').getContext('2d');
+    sample.drawImage(cover,0,0,1,1);
+    if (sample.getImageData(0,0,1,1).data[0] < 60) throw Error('Video cover is a blank startup frame');
+    await $('takeList').querySelector('.take-cover').onclick();
+    if (panels.has('library') || current.id !== item.id) throw Error('Video selection failed');
+    video.pause();
+    for (let i = 0; i < 50 && (!video.src || video.readyState < 2); i++) await wait(100);
+    control('appVolume').value = 0;
+    control('appVolume').oninput();
+    await control('play').onclick();
+    for (let i = 0; i < 25 && video.currentTime < .15; i++) await wait(100);
+    if (video.currentTime < .15) throw Error('Recording could not be played after upgrade');
+    video.pause();
     if (control('micInput')) {
       const context = new AudioContext();
       await context.resume();
@@ -164,34 +189,34 @@ async function exercise(expected) {
       await control('micTest').onclick();
       for (let i = 0; i < 20 && control('micLevel').value < -38; i++) await wait(100);
       if (control('micLevel').value < -38) throw Error('Microphone meter did not detect tone');
+      volume.gain.value = .0045;
+      control('micGain').value = '20';
+      control('micGain').oninput();
+      for (let i = 0; i < 25; i++) {
+        await wait(100);
+        if (Math.abs(control('micLevel').value + 30) < 2) break;
+      }
+      if (Math.abs(control('micLevel').value + 30) >= 2) throw Error('Live microphone gain failed');
       control('settingsDialog').querySelector('form').requestSubmit();
       if (trial.readyState !== 'ended') throw Error('Microphone test did not release its track');
+      const recordingInput = context.createMediaStreamDestination();
+      volume.connect(recordingInput);
+      navigator.mediaDevices.getUserMedia = async () => recordingInput.stream;
+      control('camera').checked = false;
+      await control('record').onclick();
+      await wait(1200);
+      if (!active) throw Error('Gain recording failed');
+      control('record').click();
+      for (let i = 0; i < 50 && working; i++) await wait(100);
+      const recorded = await recordingStore.audio(current.id);
+      const decoded = await context.decodeAudioData(new Uint8Array(recorded).buffer);
+      const samples = decoded.getChannelData(0);
+      const rms = Math.sqrt(samples.reduce((sum,v) => sum + v*v,0) / samples.length);
+      if (rms < .018 || rms > .05 || !current.frames.some(f => f.hz)) throw Error('Recorded gain failed');
       await context.close();
+
     }
-    const renameButton = [...$('takeList').querySelectorAll('button')].find(b => b.textContent === '重命名');
-    renameButton.click();
-    $('takeList').querySelector('input').value = '升级回放测试';
-    await [...$('takeList').querySelectorAll('button')].find(b => b.textContent === '保存名称').onclick();
-    if ((await recordingStore.list())[0].name !== '升级回放测试') throw Error('Rename was not saved');
-    const afterRename = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await recordingStore.audio(item.id))));
-    if (String(afterRename) !== String(digest)) throw Error('Renaming changed media');
-    for (let i = 0; i < 50 && !$('takeList').querySelector('.take-cover img'); i++) await wait(100);
-    if (!$('takeList').querySelector('.take-cover img')) throw Error('Video cover missing');
-    const cover = $('takeList').querySelector('.take-cover img');
-    await cover.decode();
-    const sample = document.createElement('canvas').getContext('2d');
-    sample.drawImage(cover,0,0,1,1);
-    if (sample.getImageData(0,0,1,1).data[0] < 60) throw Error('Video cover is a blank startup frame');
-    await $('takeList').querySelector('.take-cover').onclick();
-    if (panels.has('library') || current.id !== item.id) throw Error('Video selection failed');
-    video.pause();
-    for (let i = 0; i < 50 && (!video.src || video.readyState < 2); i++) await wait(100);
-    control('appVolume').value = 0;
-    control('appVolume').oninput();
-    await control('play').onclick();
-    for (let i = 0; i < 25 && video.currentTime < .15; i++) await wait(100);
-    if (video.currentTime < .15) throw Error('Recording could not be played after upgrade');
-    video.pause();
+
   }
   return result;
 }

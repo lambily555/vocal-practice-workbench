@@ -268,12 +268,36 @@ function lock(value) {
   $('feedback').disabled = value || !current;
   $('takeLibrary').disabled = value;
   $('micInput').disabled = $('micTest').disabled = value;
+  $('micGain').disabled = value;
 }
 
 
 const micInput = $('micInput');
 let micId = localStorage.getItem('recordingMic') || '';
 let micTrial;
+const micGain = $('micGain');
+function updateMicGain() {
+  const db = micGain.valueAsNumber;
+  $('micGainValue').textContent = (db > 0 ? '+' : '') + db + ' dB';
+  if (micTrial?.gain) {
+    micTrial.gain.gain.setTargetAtTime(10 ** (db / 20), micTrial.context.currentTime, .01);
+  }
+}
+function loadMicGain() {
+  micGain.value = localStorage.getItem('micGain:' + micId) ?? '0';
+  updateMicGain();
+}
+loadMicGain();
+micGain.oninput = () => {
+  updateMicGain();
+  localStorage.setItem('micGain:' + micId, micGain.value);
+};
+function inputGain(context, source) {
+  const gain = context.createGain();
+  gain.gain.value = 10 ** (micGain.valueAsNumber / 20);
+  source.connect(gain);
+  return gain;
+}
 function micConstraints() {
   return {
     echoCancellation: false, noiseSuppression: false, autoGainControl: false,
@@ -319,6 +343,7 @@ micInput.onchange = () => {
   micId = micInput.value;
   localStorage.setItem('recordingMic', micId);
   stopMicTest('已切换麦克风，点击开始试音。');
+  loadMicGain();
 };
 navigator.mediaDevices?.addEventListener('devicechange', () => {
   if ($('settingsDialog').open) refreshMics().catch(() => {});
@@ -336,7 +361,8 @@ $('micTest').onclick = async () => {
     }
     test.context = new AudioContext();
     const analyser = test.context.createAnalyser();
-    test.context.createMediaStreamSource(test.stream).connect(analyser);
+    test.gain = inputGain(test.context, test.context.createMediaStreamSource(test.stream));
+    test.gain.connect(analyser);
     await test.context.resume();
     if (test !== micTrial) return;
     refreshMics().catch(() => {});
@@ -392,13 +418,18 @@ $('record').onclick = async () => {
     const source = audio.createMediaStreamSource(stream);
     const analyser = audio.createAnalyser();
     analyser.fftSize = audio.sampleRate > 64000 ? 4096 : 2048;
-    source.connect(analyser);
-    recorder = new MediaRecorder(stream);
+    const gain = inputGain(audio, source);
+    gain.connect(analyser);
+    const output = audio.createMediaStreamDestination();
+    gain.connect(output);
+    recorder = new MediaRecorder(new MediaStream([...output.stream.getAudioTracks(), ...stream.getVideoTracks()]));
     const chunks = [];
     recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
     recorder.onstop = async () => {
       clearInterval(timer);
       source.disconnect();
+      gain.disconnect();
+      output.stream.getAudioTracks().forEach(track => track.stop());
       stream.getTracks().forEach(track => track.stop());
       active = null;
       let saved = false;

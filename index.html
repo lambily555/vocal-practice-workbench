@@ -38,6 +38,7 @@
 <dialog id="settingsDialog" aria-labelledby="settingsTitle">
 <header><h2 id="settingsTitle">设置</h2><form method="dialog"><button>关闭</button></form></header>
 <div class="setting-row"><label for="micInput">录制麦克风</label><select id="micInput"><option value="">系统默认</option></select></div>
+<div class="setting-row"><label for="micGain">麦克风增益</label><div class="volume-adjust"><input id="micGain" type="range" min="-12" max="30" step="1" value="0"><output id="micGainValue" for="micGain" style="white-space:nowrap">0 dB</output></div></div>
 <div class="setting-row"><button id="micTest">开始试音</button><meter id="micLevel" aria-label="麦克风输入电平" min="-60" max="0" low="-36" high="-6" optimum="-18" value="-60"></meter><output id="micDb">—</output></div>
 <p id="micStatus" role="status">开始试音后，用平时唱歌的音量唱几秒。</p>
 <div class="setting-row"><label for="appVolume">播放音量</label><div class="volume-adjust"><input id="appVolume" type="range" min="0" max="200" step="5" value="100"><output id="volumeValue" for="appVolume">100%</output></div></div>
