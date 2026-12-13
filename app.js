@@ -100,14 +100,15 @@ function makeButton(label, action, parent) {
   return button;
 }
 
-for (let note = 48; note <= 84; note++) $('target').add(new Option(noteName(note), note));
+for (let note = 21; note <= 108; note++) $('target').add(new Option(noteName(note), note));
 $('target').value = 60;
 for (let note = 60; note <= 83; note++) {
   const key = makeButton(noteName(note), () => {
     if (working) return;
-    $('target').value = note;
+    const selected = Number(key.dataset.note);
+    $('target').value = selected;
     updateSetup();
-    sound([note]);
+    sound([selected]);
   }, $('keyboard'));
   key.dataset.note = note;
   if (noteName(note).includes('♯')) key.className = 'sharp';
@@ -448,7 +449,7 @@ $('record').onclick = async () => {
     await audio.resume();
     const source = audio.createMediaStreamSource(stream);
     const analyser = audio.createAnalyser();
-    analyser.fftSize = audio.sampleRate > 64000 ? 4096 : 2048;
+    analyser.fftSize = 2 ** Math.ceil(Math.log2(audio.sampleRate * .08));
     const gain = inputGain(audio, source);
     gain.connect(analyser);
     const output = audio.createMediaStreamDestination();
@@ -652,8 +653,8 @@ function renderTakeList() {
         const result = {mode: take.mode, frames: []};
         for (const frame of take.frames) {
           const end = Math.round(frame.time * buffer.sampleRate);
-          const hz = end >= 2048 && end <= samples.length
-            ? pitch(samples.subarray(end - 2048, end), buffer.sampleRate) : frame.hz;
+          const hz = end >= 4096 && end <= samples.length
+            ? pitch(samples.subarray(end - 4096, end), buffer.sampleRate) : frame.hz;
           result.frames.push({...frame, hz, axisCenter: followPitch(result, hz)});
           if (result.frames.length % 80 === 0) await new Promise(resolve => setTimeout(resolve, 0));
         }
@@ -951,7 +952,7 @@ function chart(take, time, axisCenter) {
   const start = live ? Math.max(0, end - 12) : 0;
   const span = end - start;
   const free = take.mode === 'free';
-  const center = axisCenter ?? 61;
+  const center = Math.max(27, Math.min(102, axisCenter ?? 61));
   const notes = free ? [center - 6, center + 6] : [take.root - 5, take.root + 7];
   if (!free) {
     for (const item of [take, comparison]) for (const frame of item?.frames ?? []) {
@@ -1161,6 +1162,16 @@ function paint(recording, time) {
   }
   $('time').textContent = time.toFixed(1) + ' 秒';
   if (!active) $('seek').value = time;
+  const anchor = actual ?? target;
+  const firstKey = Number($('keyboard').firstElementChild.dataset.note);
+  if (anchor != null && (anchor < firstKey || anchor >= firstKey + 24)) {
+    let note = Math.max(21, Math.min(85, 12 * Math.floor(anchor / 12)));
+    for (const key of $('keyboard').children) {
+      key.dataset.note = note;
+      key.textContent = noteName(note++);
+      key.classList.toggle('sharp', key.textContent.includes('♯'));
+    }
+  }
   for (const key of $('keyboard').children) {
     key.classList.toggle('target', Number(key.dataset.note) === target);
     key.classList.toggle('actual', Number(key.dataset.note) === actual);
