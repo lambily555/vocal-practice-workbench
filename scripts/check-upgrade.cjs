@@ -172,7 +172,7 @@ async function exercise(expected) {
       const destination = context.createMediaStreamDestination();
       const oscillator = context.createOscillator();
       const volume = context.createGain();
-      volume.gain.value = .1;
+      volume.gain.value = .0045;
       oscillator.connect(volume).connect(destination);
       oscillator.start();
       const trial = destination.stream.getAudioTracks()[0];
@@ -210,16 +210,21 @@ async function exercise(expected) {
       }
       if (amplitude(20,4800) > .0005 || amplitude(220,0) < .0018 || amplitude(220,43200) < .0018) throw Error('Input filter regression');
       await control('micTest').onclick();
-      for (let i = 0; i < 20 && control('micLevel').value < -38; i++) await wait(100);
-      if (control('micLevel').value < -38) throw Error('Microphone meter did not detect tone');
-      volume.gain.value = .0045;
+      // Keep the reference tone fixed so only the microphone slider changes the meter.
+      async function expectLevel(expected) {
+        let actual;
+        for (let i=0; i<50; i++) {
+          await wait(100);
+          actual=control('micLevel').value;
+          if (Math.abs(actual-expected)<2) return;
+        }
+        throw Error('Live microphone gain: expected '+expected+' dBFS, got '+actual+
+          ', gain '+control('micGain').value+', source '+context.state);
+      }
+      await expectLevel(-50);
       control('micGain').value = '20';
       control('micGain').oninput();
-      for (let i = 0; i < 25; i++) {
-        await wait(100);
-        if (Math.abs(control('micLevel').value + 30) < 2) break;
-      }
-      if (Math.abs(control('micLevel').value + 30) >= 2) throw Error('Live microphone gain failed');
+      await expectLevel(-30);
       control('settingsDialog').querySelector('form').requestSubmit();
       if (trial.readyState !== 'ended') throw Error('Microphone test did not release its track');
       const recordingInput = context.createMediaStreamDestination();
