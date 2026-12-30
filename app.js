@@ -278,7 +278,7 @@ function watch(analyser, take) {
     const spectrum = Array.from({ length: 200 }, (_, i) =>
       bins[Math.round(i * 25 * analyser.fftSize / audio.sampleRate)]);
     const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
-    take.frames.push({ time, hz, motion, spectrum, rms, axisCenter: followPitch(take, hz) });
+    take.frames.push({ time, hz, motion, spectrum, rms, periodicity: cycleMatch(samples,audio.sampleRate,hz), axisCenter: followPitch(take, hz) });
     paint(take, time);
   }, frameStep * 1000);
 }
@@ -691,9 +691,10 @@ function renderTakeList() {
         const result = {mode: take.mode, frames: []};
         for (const frame of take.frames) {
           const end = Math.round(frame.time * buffer.sampleRate);
-          const hz = end >= 4096 && end <= samples.length
-            ? pitch(samples.subarray(end - 4096, end), buffer.sampleRate) : frame.hz;
-          result.frames.push({...frame, hz, axisCenter: followPitch(result, hz)});
+          const slice = end>=4096 && end<=samples.length ? samples.subarray(end-4096,end) : null;
+          const hz = slice ? pitch(slice,buffer.sampleRate) : frame.hz;
+          const periodicity = slice ? cycleMatch(slice,buffer.sampleRate,hz) : frame.periodicity;
+          result.frames.push({...frame, hz, periodicity, axisCenter: followPitch(result, hz)});
           if (result.frames.length % 80 === 0) await new Promise(resolve => setTimeout(resolve, 0));
         }
         if (!takes.includes(take) || working) return;
@@ -882,6 +883,10 @@ $('feedback').onclick = () => {
     article.append(heading);
     const plot = feedbackPlot(current, finding);
     if (plot) article.append(plot);
+    if (finding.warning) {
+      const pitchPlot = feedbackPlot(current,{...finding,metric:'pitch'});
+      if (pitchPlot) article.append(pitchPlot);
+    }
     article.append(description);
     makeButton('▶ ' + time.toFixed(1) + ' 秒 · 回听', async () => {
       closePanel('review');
@@ -895,13 +900,31 @@ $('feedback').onclick = () => {
       level:['声音强弱控制','BV1m3GT6wE1q/'], gap:['气息稳定与分配','BV1Z64y157fM/'],
       head:['演唱姿势课程','BV1Ma411k7ha/']
     };
-    const lesson = lessons[finding.metric === 'breath' ? 'gap' : finding.metric];
+    const lesson = lessons[finding.warning ? 'gap' : finding.metric];
+    if (finding.warning) {
+      const key = 'intent:'+current.id+':'+time.toFixed(3);
+      const toggle = makeButton('', () => {
+        if (localStorage.getItem(key)) localStorage.removeItem(key);
+        else localStorage.setItem(key,'1');
+        showIntent();
+      }, article);
+      function showIntent() {
+        const intentional = !!localStorage.getItem(key);
+        toggle.textContent = intentional ? '撤销标记' : '这是有意的';
+        heading.textContent = intentional ? title.replace('建议回听','已标记有意') : title;
+        description.textContent = intentional ? '已按你的标记保留这段表达，无需纠正。' : cue;
+        const link = article.querySelector('a');
+        if (link) link.hidden = intentional;
+      }
+      showIntent();
+    }
     if (lesson) {
       const link = document.createElement('a');
       link.href = 'https://www.bilibili.com/video/' + lesson[1];
       link.textContent = '跟练视频 · ' + lesson[0];
       link.target = '_blank'; link.rel = 'noopener noreferrer';
       if (recordingStore.lesson) link.onclick = event => { event.preventDefault(); recordingStore.lesson(link.href); };
+      if (finding.warning && localStorage.getItem('intent:'+current.id+':'+time.toFixed(3))) link.hidden=true;
       article.append(link);
     }
     const details = document.createElement('details'), summary = document.createElement('summary');
@@ -1289,7 +1312,7 @@ function visuals(frame, take) {
 
 $('drill').onchange = () => {
   $('breathTip').textContent = {
-    sing:'保持话筒距离，强弱变化不能直接代表气流。',
+    sing:'仅多项同时变化才提示回听，无法直接测量气流。',
     hiss:'自然吸气，肩放松。轻发均匀的「嘶」两三秒，不憋气。',
     hum:'舒服的中音轻哼「嗯」两三秒，起音和收尾都要轻。',
     line:'先哼再唱一句，提前换气。对比长音前后，别硬撑。'
@@ -1308,10 +1331,12 @@ function paint(recording, time) {
   const w = breathWindow(take,index);
   const prefix = active ? '实时' : recording ? '回放' : '气息参考';
   const label = take.drill === 'hiss' ? '嘶音' : '持续音';
+  const measure = w?.rate ? w.rate.toFixed(1)+' Hz' : w?.warning && w.kind==='drop'
+    ? w.pitch+' 音分' : w?.range+' dB';
   $('breathRead').textContent = prefix + ' · ' + label + (w
-    ? ' ' + breathNames[w.kind] + ' · 起伏 ' + w.range + ' dB'
+    ? ' ' + breathNames[w.kind] + ' · ' + measure
     : recording ? ' · 等待连续约 1 秒' : ' · 开始录制后显示');
-  $('breathRead').style.color = w && w.range >= 8 ? '#f3c477' : 'var(--mint)';
+  $('breathRead').style.color = w?.warning ? '#f3c477' : 'var(--mint)';
   const actual = frame?.hz ? Math.round(midi(frame.hz)) : null;
   $('inputRms').textContent = frame?.rms == null ? '—' : frame.rms === 0 ? '−∞' : (20 * Math.log10(frame.rms)).toFixed(1);
   const cents = actual !== null && target !== null ? Math.round((midi(frame.hz) - target) * 100) : null;

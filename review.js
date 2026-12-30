@@ -1,56 +1,129 @@
+// Similarity one pitch period apart. This measures waveform repetition, not airflow.
+function cycleMatch(samples, rate, hz) {
+  if (!(hz > 0)) return null;
+  const lag = Math.round(rate/hz);
+  let xy = 0, xx = 0, yy = 0;
+  for (let i = lag; i < samples.length; i++) {
+    const x = samples[i], y = samples[i-lag];
+    xy += x*y; xx += x*x; yy += y*y;
+  }
+  return xx && yy ? Math.round(1000*xy/Math.sqrt(xx*yy))/1000 : null;
+}
+
+function middle(values) {
+  const sorted = [...values].sort((a,b)=>a-b);
+  return sorted[Math.floor(sorted.length/2)];
+}
+
+// Fit a periodic pitch modulation using actual timestamps, after removing pitch drift.
+function modulation(times, residual) {
+  const energy = residual.reduce((s,v)=>s+v*v,0);
+  if (energy < residual.length*10**2) return 0;
+  let best = .66, rate = 0;
+  const limit = Math.min(7.5, .48*(times.length-1)/times.at(-1));
+  for (let hz=3.5; hz<=limit; hz+=.125) {
+    let ss=0, cc=0, sc=0, ys=0, yc=0;
+    for (let i=0; i<times.length; i++) {
+      const phase = times[i]*2*Math.PI*hz;
+      const s = Math.sin(phase), c = Math.cos(phase);
+      ss+=s*s; cc+=c*c; sc+=s*c; ys+=residual[i]*s; yc+=residual[i]*c;
+    }
+    const fit = (cc*ys*ys+ss*yc*yc-2*sc*ys*yc)/((ss*cc-sc*sc)*energy);
+    if (fit > best) { best=fit; rate=hz; }
+  }
+  return rate;
+}
+
+const breathNames = {steady:'相对平稳',fade:'渐弱',rise:'渐强',dynamic:'强弱变化',vibrato:'疑似规律颤音',
+  drift:'音高变化',drop:'变弱伴音高下滑',unstable:'强弱与音高不规则波动',weaker:'变弱伴周期性下降'};
 function breathWindow(take, end) {
   if (end < 17) return null;
   const frames = take.frames.slice(end-17,end+1);
   const start = frames[0].time, stop = frames.at(-1).time;
   if (stop-start > 1.45 || stop-start < .8 ||
       frames.some((f,i) => !(f.rms > .0015) || (i && f.time-frames[i-1].time > .18))) return null;
-  if (take.drill !== 'hiss') {
-    const hz = frames.map(f => f.hz);
-    if (hz.some(h => !(h > 0)) || Math.max(...hz)/Math.min(...hz) > 1.09) return null;
+  const levels = frames.map(f=>20*Math.log10(f.rms));
+  const difference = a => middle(a.slice(-5))-middle(a.slice(0,5));
+  const change = Math.round(difference(levels));
+  const sorted = [...levels].sort((a,b)=>a-b);
+  const range = Math.round(sorted.at(-2)-sorted[1]);
+  const kind = change <= -6 ? 'fade' : change >= 6 ? 'rise' : range>=6 ? 'dynamic' : 'steady';
+  const w = {start,stop,kind,range,change,warning:false};
+  if (take.drill === 'hiss') return w;
+  if (frames.some(f=>!(f.hz>0))) return null;
+  const cents = frames.map(f=>1200*Math.log2(f.hz/frames[0].hz));
+  const span = Math.max(...cents)-Math.min(...cents);
+  if (span>180) return null;
+  const times = frames.map(f=>f.time-start);
+  const mean = a => a.reduce((s,v)=>s+v,0)/a.length;
+  const t = mean(times), p = mean(cents);
+  const slope = mean(times.map((v,i)=>(v-t)*(cents[i]-p)))/mean(times.map(v=>(v-t)**2));
+  const residual = cents.map((v,i)=>v-p-slope*(times[i]-t));
+  w.rate = modulation(times,residual);
+  w.pitch = Math.round(difference(cents));
+  w.scatter = Math.round(middle(residual.map(Math.abs)));
+  if (w.rate) return {...w,kind:'vibrato'};
+  if (span>95 || cents.some((v,i)=>i && Math.abs(v-cents[i-1])>85)) return null;
+
+  // Compare short-term pitch movement with recent voiced frames in this take.
+  const steps = [];
+  for (let i=Math.max(1,end-180); i<=end-18; i++) {
+    const a=take.frames[i-1], b=take.frames[i];
+    if (!a.hz || !b.hz || b.time-a.time>.12) continue;
+    const step = Math.abs(1200*Math.log2(b.hz/a.hz));
+    if (step<80) steps.push(step);
   }
-  // Median of three frames suppresses brief consonants and isolated peaks.
-  const levels = Array.from({length:6}, (_,i) => 20*Math.log10(
-    frames.slice(i*3,i*3+3).map(f=>f.rms).sort((a,b)=>a-b)[1]));
-  const range = Math.round(Math.max(...levels)-Math.min(...levels));
-  const change = (levels[5]+levels[4]-levels[1]-levels[0])/2;
-  const kind = range <= 4 ? 'steady' : change <= -7 ? 'fade' : change >= 7 ? 'rise'
-    : range >= 8 ? 'swing' : 'moving';
-  return {kind,range,start,stop};
+  if (steps.length>=36) w.baseline = Math.round(middle(steps));
+  const unusual = w.scatter>=Math.max(18,1.4*(w.baseline||0));
+  const similarity = frames.map(f=>f.periodicity);
+  if (similarity.every(Number.isFinite)) w.loss = Math.round(-100*difference(similarity));
+  const angles = frames.map(f=>f.motion?.headAngle).filter(Number.isFinite);
+  const shoulders = frames.map(f=>f.motion?.contours?.find(c=>c.group==='posture')?.points)
+    .filter(points=>points?.length===2).map(([a,b])=>(a.y+b.y)/2);
+  w.moved = (angles.length>=8 && Math.abs(difference(angles))>10) ||
+    (shoulders.length>=8 && Math.abs(difference(shoulders))>.04);
+  if (change<=-6 && w.pitch<=-35) w.kind='drop';
+  else if (change<=-6 && w.loss>=10) w.kind='weaker';
+  else if (unusual && range>=8 && Math.abs(change)<6) w.kind='unstable';
+  else if (w.scatter>=18 || Math.abs(w.pitch)>=35) w.kind='drift';
+  w.warning = ['drop','weaker','unstable'].includes(w.kind);
+  return w;
 }
 
-const breathNames = {steady:'音量平稳',moving:'轻微变化',fade:'逐渐变弱',rise:'逐渐变强',swing:'强弱起伏'};
 function breathReview(take) {
   const spans = [];
   let last, best;
   for (let i=17; i<take.frames.length; i++) {
     const w = breathWindow(take,i);
     if (!w) continue;
-    if (!best || w.range < best.range) best = w;
-    if (w.kind === 'steady' || w.kind === 'moving') continue;
-    if (last && w.start <= last.stop) {
-      last.stop = w.stop;
-      if (last.kind !== w.kind) last.kind = 'swing';
-      last.range = Math.max(last.range,w.range);
-    } else spans.push(last = w);
+    if (!best || w.rate && !best.rate || !best.rate && w.range>best.range) best=w;
+    if (!w.warning) continue;
+    if (last && w.start<=last.stop) last.stop=w.stop;
+    else spans.push(last=w);
   }
-  const hiss = take.drill === 'hiss';
+  const hiss = take.drill==='hiss';
   if (!best) return hiss ? [{time:0,title:'嘶音 · 连续信号不足',
     cue:'靠近麦克风，在安静处轻发「嘶」两三秒。',advice:'未收到约一秒连续且足够清晰的信号。'}] : [];
   if (!spans.length) spans.push(best);
-  const tips = {
-    fade:'把这句拆短，在前面自然换气。先轻哼两秒，末尾保持和开头一样清楚，再加歌词。',
-    rise:'放轻开头，保持同样的音量哼「嗯」两秒，再把这句唱一遍，不要越唱越推。',
-    swing:'自然吸气，轻发均匀的「嘶」，再用同样的节奏哼「嗯」两三秒，最后唱回这一小段。',
-    steady:'试着从轻哼过渡到短句，再对照这段的音量曲线。',
-    moving:'用舒服的中音轻哼两三秒，对比开头和结尾的响度。'
-  };
-  return spans.map(({start,stop,kind,range}) => ({
-    time:start,end:stop,metric:'breath',
-    title:'气息参考 · '+start.toFixed(1)+'–'+stop.toFixed(1)+' 秒 · '+breathNames[kind],
-    cue:hiss ? '自然吸气，肩膀放松，轻发两三秒「嘶」。保持声音均匀，舒服就停，再换轻哼。' : tips[kind],
-    advice:(hiss?'嘶音模式仅看连续声音，环境声也会影响结果。':'只比较音高相近的连续发声。')+
-      '这段约一秒内的最大电平差为 '+range+' dB。麦克风距离、咬字和有意强弱也会改变音量，不能直接测量气流。有意的变化可以保留。'
-  }));
+  return spans.map(w=>{
+    const {start,stop,kind,warning,range,change,pitch,rate,loss,scatter,moved} = w;
+    const ending = !take.frames.some(f=>f.time>stop+.01 && f.time<stop+.3 && f.hz);
+    let cue = '未见多项信号同时异常。有意的强弱处理可以保留。';
+    if (hiss) cue='自然吸气，肩放松，轻发两三秒「嘶」。这里只观察声音强弱。';
+    if (rate) cue='音高有规律地往复，约每秒 '+rate.toFixed(1)+' 次。若是有意颤音，无需压平。';
+    if (kind==='drop') cue=(ending?'停顿前':'这段')+'声音变弱，音高也下滑。若想唱平，提前换气，先轻哼两秒，再唱回短句。';
+    if (kind==='weaker') cue='轻哼两秒，再换同一元音，保持话筒距离。若是有意轻声收尾，可以保留。';
+    if (kind==='unstable') cue='先轻发均匀的「嘶」，再用舒服的音高哼两秒，最后带回短句，对比起伏。';
+    if (moved && warning) cue='同时有头肩动作，先固定话筒距离复唱，排除收音变化。';
+    const evidence = ['强弱跨度 '+range+' dB','首尾电平差 '+change+' dB'];
+    if (!hiss) evidence.push('音高变化 '+pitch+' 音分', '去趋势后典型偏差 '+scatter+' 音分',
+      loss==null?'未使用声波周期数据':'周期相似度变化 '+(-loss)+' 个百分点');
+    if (w.baseline!=null) evidence.push('本遍此前相邻帧音高变化中位数 '+w.baseline+' 音分');
+    if (warning) evidence.push('提示依据'+(moved?'较弱，动作可能影响收音':loss>=10 && pitch<=-35?'较强，三项同时变化':'有限，两项同时变化'));
+    return {time:start,end:stop,metric:'breath',warning,cue,
+      title:(hiss?'嘶音':warning?'建议回听':'气息参考')+' · '+start.toFixed(1)+'–'+stop.toFixed(1)+' 秒 · '+breathNames[kind],
+      advice:'起始约一秒内，'+evidence.join('，')+'。'+(warning?'多项变化同时出现，也可能是滑音、收尾、咬字或话筒移动。':'')+'不能直接测量气流或判断演唱意图。'};
+  });
 }
 
 function practiceFeedback(take, other) {
@@ -181,7 +254,7 @@ function practiceFeedback(take, other) {
       }
     }
   }
-  let reportedPitch = false, reportedLevel = false, reportedMouth = false;
+  let reportedPitch = false, reportedMouth = false;
   let start = 0;
   for (let end = 0; end < take.frames.length; end++) {
     const frame = take.frames[end];
@@ -211,25 +284,14 @@ function practiceFeedback(take, other) {
     }
     const pitches = groups.map(group => median(group.map(item => midi(item.hz))));
     const change = Math.round(100 * (pitches[2] - pitches[0]));
-    if (!reportedPitch && take.mode === 'free' && Math.abs(change) >= 35
+    if (!reportedPitch && !findings.some(f=>f.metric==='breath' && f.time<=frame.time && f.end>=begin) && take.mode === 'free' && Math.abs(change) >= 35
         && (pitches[1]-pitches[0])*Math.sign(change) > .08
         && (pitches[2]-pitches[1])*Math.sign(change) > .08) {
       add('pitch', '若想唱平，先单唱这个元音一秒，再带回歌词。', begin, '持续音逐渐' + (change > 0 ? '升高' : '降低'),
         span + '，后段比前段' + (change > 0 ? '高' : '低') + Math.abs(change) + ' 音分。如果这句想唱平，先单唱这个元音一秒，再带回歌词。重录时看音高线的首尾是否更接近。有意滑音可以保留。');
       reportedPitch = true;
     }
-    if (!reportedLevel && !findings.some(f => f.metric === 'breath' && f.time <= segment.at(-1).time && f.end >= begin) && segment.every(item => Number.isFinite(item.rms) && item.rms > 0)) {
-      const levels = groups.map(group => 20 * Math.log10(median(group.map(item => item.rms))));
-      const delta = Math.round(levels[2] - levels[0]);
-      if (Math.abs(delta) >= 8 && Math.abs(change) <= 30
-          && (levels[1]-levels[0])*Math.sign(delta) > 1
-          && (levels[2]-levels[1])*Math.sign(delta) > 1) {
-        add('level', '固定话筒距离，用均匀音量把这个元音再唱一遍。', begin, '同一音附近的录入音量逐渐' + (delta > 0 ? '增大' : '减小'),
-          span + '，后段录入电平比前段' + (delta > 0 ? '高' : '低') + Math.abs(delta) + ' dB。如果希望音量均匀，固定麦克风距离，用舒服的音量延长同一个元音，再比较首尾音量。有意渐强或渐弱可以保留。');
-        reportedLevel = true;
-      }
-    }
-    if (reportedPitch && reportedLevel && reportedMouth) break;
+    if (reportedPitch && reportedMouth) break;
   }
 
   const replayNote = Math.round(midi(voiced[0].hz));

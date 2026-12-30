@@ -32,7 +32,7 @@
 <canvas id="chart" width="800" height="220" aria-label="目标音和实唱音高曲线"></canvas>
 <div class="legend"><span>━━ 实唱</span><span id="targetLegend">┄┄ 目标</span><span>━━ 上一遍</span><button id="axisKeys" aria-pressed="false" style="padding:1px 5px;font-size:12px">琴键</button><button id="axisFollow" hidden style="padding:1px 5px;font-size:12px">跟随</button></div><div id="keyboard" aria-label="钢琴键盘"></div>
 </section>
-<section><h2>频谱 <span title="频谱范围 0–5 kHz">0–5 kHz</span><label class="breath">气息参考 <select id="drill" aria-label="气息练习"><option value="sing">演唱</option><option value="hiss">① 嘶音</option><option value="hum">② 轻哼</option><option value="line">③ 短句</option></select></label></h2><canvas id="spectrum" width="800" height="160"></canvas><p id="breathRead" title="根据持续音的响度变化估计，无法直接测气流。">开始录制后观察持续音</p><p id="breathTip">选 ① 开始练习。音量变化仅供参考。</p></section>
+<section><h2>频谱 <span title="频谱范围 0–5 kHz">0–5 kHz</span><label class="breath">气息参考 <select id="drill" aria-label="气息练习"><option value="sing">演唱</option><option value="hiss">① 嘶音</option><option value="hum">② 轻哼</option><option value="line">③ 短句</option></select></label></h2><canvas id="spectrum" width="800" height="160"></canvas><p id="breathRead" title="结合持续音的响度、音高走向、规律颤动和声波周期性。嘶音只看强弱，无法直接测气流。">开始录制后观察持续音</p><p id="breathTip">选 ① 开始练习。黄色表示多项变化，建议回听。</p></section>
 </aside>
 </main>
 <dialog id="settingsDialog" aria-labelledby="settingsTitle">

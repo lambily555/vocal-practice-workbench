@@ -8,6 +8,7 @@ const path = require('node:path');
 const { promisify } = require('node:util');
 const { setTimeout: wait } = require('node:timers/promises');
 
+require('./test-breath.cjs');
 const [baseline, oldZip, candidateZip] = process.argv.slice(2);
 assert(baseline && oldZip && candidateZip, 'Expected the previous release tag and both ZIP paths');
 const root = path.resolve(__dirname, '..');
