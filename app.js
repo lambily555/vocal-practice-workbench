@@ -115,7 +115,7 @@ for (let note = 60; note <= 83; note++) {
 }
 
 function setup() {
-  return { mode: $('mode').value, root: Number($('target').value) };
+  return { drill: $('drill').value, mode: $('mode').value, root: Number($('target').value) };
 }
 
 function targetAt(take, time) {
@@ -299,7 +299,7 @@ function followPitch(take, hz) {
 function lock(value) {
   working = value;
   applyVolume();
-  for (const id of ['camera', 'mode', 'target']) $(id).disabled = value;
+  for (const id of ['camera', 'mode', 'target', 'drill']) $(id).disabled = value;
   $('listen').disabled = value || setup().mode === 'free';
   $('play').disabled = value || !current;
   $('seek').disabled = value || !current;
@@ -815,12 +815,12 @@ $('takeLibrary').onclick = () => {
   openPanel('library');
   renderTakeList();
 };
-function feedbackPlot(take, { metric, time }) {
-  const level = metric === 'level';
-  const labels = { level: '录入音量', head: '头部俯仰', mouth: '相对唇开度', pitch: '实唱音高',
+function feedbackPlot(take, { metric, time, end }) {
+  const level = metric === 'level' || metric === 'breath';
+  const labels = { breath:'收音强弱 · 色带为观察区间', level: '录入音量', head: '头部俯仰', mouth: '相对唇开度', pitch: '实唱音高',
     beat: '实唱音高 · 竖线为练习拍点', rhythm: '实唱音高 · 台阶处为换音', gap: '检出音高 · 空白为未检出' };
   if (!labels[metric]) return null;
-  const from = Math.max(0, time - .6), to = Math.min(take.duration, time + 1.6);
+  const from = Math.max(0, time - .6), to = Math.min(take.duration, end ? end + .4 : time + 1.6);
   if (!(to > from)) return null;
   const samples = take.frames.filter(f => f.time >= from && f.time <= to).map(f => {
     const value = level ? (f.rms > 0 ? 20*Math.log10(f.rms) : null) : metric === 'head' ? f.motion?.headAngle
@@ -840,6 +840,7 @@ function feedbackPlot(take, { metric, time }) {
   const y = v => 78 - 70*(v-low)/(high-low);
   const marker = (t,color) => { ctx.fillStyle = color; ctx.fillRect(x(t), 2, 2, 81); };
   if (metric === 'beat') for (let t = Math.ceil(from); t <= to; t++) marker(t,'#d5b773');
+  if (end) { ctx.fillStyle = '#82e2be20'; ctx.fillRect(x(time),2,x(end)-x(time),81); }
   marker(time,'#97a9a6');
   if (target != null) {
     ctx.strokeStyle = '#d5b773'; ctx.setLineDash([6,5]); ctx.beginPath();
@@ -894,7 +895,7 @@ $('feedback').onclick = () => {
       level:['声音强弱控制','BV1m3GT6wE1q/'], gap:['气息稳定与分配','BV1Z64y157fM/'],
       head:['演唱姿势课程','BV1Ma411k7ha/']
     };
-    const lesson = lessons[finding.metric];
+    const lesson = lessons[finding.metric === 'breath' ? 'gap' : finding.metric];
     if (lesson) {
       const link = document.createElement('a');
       link.href = 'https://www.bilibili.com/video/' + lesson[1];
@@ -1286,6 +1287,15 @@ function visuals(frame, take) {
   ]) ?? [], '#82e2be');
 }
 
+$('drill').onchange = () => {
+  $('breathTip').textContent = {
+    sing:'保持话筒距离，强弱变化不能直接代表气流。',
+    hiss:'自然吸气，肩放松。轻发均匀的「嘶」两三秒，不憋气。',
+    hum:'舒服的中音轻哼「嗯」两三秒，起音和收尾都要轻。',
+    line:'先哼再唱一句，提前换气。对比长音前后，别硬撑。'
+  }[$('drill').value];
+};
+
 function paint(recording, time) {
   const take = recording ?? { ...setup(), frames: [] };
   const frame = active ? take.frames.at(-1) : take.frames.find(item => Math.abs(item.time - time) < frameStep);
@@ -1294,6 +1304,14 @@ function paint(recording, time) {
   $('targetLegend').hidden = free;
   $('tuner').hidden = !free;
   $('reading').hidden = free;
+  const index = active ? take.frames.length-1 : take.frames.indexOf(frame);
+  const w = breathWindow(take,index);
+  const prefix = active ? '实时' : recording ? '回放' : '气息参考';
+  const label = take.drill === 'hiss' ? '嘶音' : '持续音';
+  $('breathRead').textContent = prefix + ' · ' + label + (w
+    ? ' ' + breathNames[w.kind] + ' · 起伏 ' + w.range + ' dB'
+    : recording ? ' · 等待连续约 1 秒' : ' · 开始录制后显示');
+  $('breathRead').style.color = w && w.range >= 8 ? '#f3c477' : 'var(--mint)';
   const actual = frame?.hz ? Math.round(midi(frame.hz)) : null;
   $('inputRms').textContent = frame?.rms == null ? '—' : frame.rms === 0 ? '−∞' : (20 * Math.log10(frame.rms)).toFixed(1);
   const cents = actual !== null && target !== null ? Math.round((midi(frame.hz) - target) * 100) : null;

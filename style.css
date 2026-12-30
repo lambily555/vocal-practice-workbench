@@ -169,3 +169,5 @@ dialog header,dialog h2{margin:0}
 .axis-piano .black-key{z-index:1;width:47%;border-radius:0 5px 5px 0;background:linear-gradient(#343d40,#111719 75%);box-shadow:inset -3px -2px #06090a,1px 2px 3px #0008}
 .axis-piano .white-key:active{background:#9de2cc}
 .axis-piano .black-key:active{background:#26765e}
+
+.breath{margin-left:auto;font-size:12px;font-weight:500}.breath select{padding:2px 4px;font-size:12px}#breathRead,#breathTip{margin:3px 0 0;font-size:12px;line-height:1.35}#breathRead{font-variant-numeric:tabular-nums;color:var(--mint)}

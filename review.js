@@ -1,5 +1,66 @@
+function breathWindow(take, end) {
+  if (end < 17) return null;
+  const frames = take.frames.slice(end-17,end+1);
+  const start = frames[0].time, stop = frames.at(-1).time;
+  if (stop-start > 1.45 || stop-start < .8 ||
+      frames.some((f,i) => !(f.rms > .0015) || (i && f.time-frames[i-1].time > .18))) return null;
+  if (take.drill !== 'hiss') {
+    const hz = frames.map(f => f.hz);
+    if (hz.some(h => !(h > 0)) || Math.max(...hz)/Math.min(...hz) > 1.09) return null;
+  }
+  // Median of three frames suppresses brief consonants and isolated peaks.
+  const levels = Array.from({length:6}, (_,i) => 20*Math.log10(
+    frames.slice(i*3,i*3+3).map(f=>f.rms).sort((a,b)=>a-b)[1]));
+  const range = Math.round(Math.max(...levels)-Math.min(...levels));
+  const change = (levels[5]+levels[4]-levels[1]-levels[0])/2;
+  const kind = range <= 4 ? 'steady' : change <= -7 ? 'fade' : change >= 7 ? 'rise'
+    : range >= 8 ? 'swing' : 'moving';
+  return {kind,range,start,stop};
+}
+
+const breathNames = {steady:'音量平稳',moving:'轻微变化',fade:'逐渐变弱',rise:'逐渐变强',swing:'强弱起伏'};
+function breathReview(take) {
+  const spans = [];
+  let last, best;
+  for (let i=17; i<take.frames.length; i++) {
+    const w = breathWindow(take,i);
+    if (!w) continue;
+    if (!best || w.range < best.range) best = w;
+    if (w.kind === 'steady' || w.kind === 'moving') continue;
+    if (last && w.start <= last.stop) {
+      last.stop = w.stop;
+      if (last.kind !== w.kind) last.kind = 'swing';
+      last.range = Math.max(last.range,w.range);
+    } else spans.push(last = w);
+  }
+  const hiss = take.drill === 'hiss';
+  if (!best) return hiss ? [{time:0,title:'嘶音 · 连续信号不足',
+    cue:'靠近麦克风，在安静处轻发「嘶」两三秒。',advice:'未收到约一秒连续且足够清晰的信号。'}] : [];
+  if (!spans.length) spans.push(best);
+  const tips = {
+    fade:'把这句拆短，在前面自然换气。先轻哼两秒，末尾保持和开头一样清楚，再加歌词。',
+    rise:'放轻开头，保持同样的音量哼「嗯」两秒，再把这句唱一遍，不要越唱越推。',
+    swing:'自然吸气，轻发均匀的「嘶」，再用同样的节奏哼「嗯」两三秒，最后唱回这一小段。',
+    steady:'试着从轻哼过渡到短句，再对照这段的音量曲线。',
+    moving:'用舒服的中音轻哼两三秒，对比开头和结尾的响度。'
+  };
+  return spans.map(({start,stop,kind,range}) => ({
+    time:start,end:stop,metric:'breath',
+    title:'气息参考 · '+start.toFixed(1)+'–'+stop.toFixed(1)+' 秒 · '+breathNames[kind],
+    cue:hiss ? '自然吸气，肩膀放松，轻发两三秒「嘶」。保持声音均匀，舒服就停，再换轻哼。' : tips[kind],
+    advice:(hiss?'嘶音模式仅看连续声音，环境声也会影响结果。':'只比较音高相近的连续发声。')+
+      '这段约一秒内的最大电平差为 '+range+' dB。麦克风距离、咬字和有意强弱也会改变音量，不能直接测量气流。有意的变化可以保留。'
+  }));
+}
+
 function practiceFeedback(take, other) {
-  const findings = [];
+  const findings = breathReview(take);
+  if (!findings.length && take.frames.length) findings.push({
+    title:'气息参考 · 持续音样本不足',time:take.frames.find(f=>f.hz)?.time ?? 0,
+    cue:'选「② 轻哼」，用舒服的中音轻哼两三秒，再选「③ 短句」唱回原句。',
+    advice:'换音、停顿或声音太轻时无法连续比较约一秒的响度，不能据此判断气息不稳。'
+  });
+  if (take.drill === 'hiss') return findings;
   const voiced = take.frames.filter(frame => frame.hz);
   if (!voiced.length) return findings;
 
@@ -157,7 +218,7 @@ function practiceFeedback(take, other) {
         span + '，后段比前段' + (change > 0 ? '高' : '低') + Math.abs(change) + ' 音分。如果这句想唱平，先单唱这个元音一秒，再带回歌词。重录时看音高线的首尾是否更接近。有意滑音可以保留。');
       reportedPitch = true;
     }
-    if (!reportedLevel && segment.every(item => Number.isFinite(item.rms) && item.rms > 0)) {
+    if (!reportedLevel && !findings.some(f => f.metric === 'breath' && f.time <= segment.at(-1).time && f.end >= begin) && segment.every(item => Number.isFinite(item.rms) && item.rms > 0)) {
       const levels = groups.map(group => 20 * Math.log10(median(group.map(item => item.rms))));
       const delta = Math.round(levels[2] - levels[0]);
       if (Math.abs(delta) >= 8 && Math.abs(change) <= 30
