@@ -278,7 +278,7 @@ function watch(analyser, take) {
     const spectrum = Array.from({ length: 200 }, (_, i) =>
       bins[Math.round(i * 25 * analyser.fftSize / audio.sampleRate)]);
     const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
-    take.frames.push({ time, hz, motion, spectrum, rms, periodicity: cycleMatch(samples,audio.sampleRate,hz), axisCenter: followPitch(take, hz) });
+    take.frames.push({ time, hz, motion, spectrum, rms, detail: pitchDetail(samples,audio.sampleRate), periodicity: cycleMatch(samples,audio.sampleRate,hz), axisCenter: followPitch(take, hz) });
     paint(take, time);
   }, frameStep * 1000);
 }
@@ -563,7 +563,37 @@ $('record').onclick = async () => {
   }
 };
 
+// Keep the original charts and files intact when upgrading breath feedback.
+const breathCache = new WeakMap();
+const replayFeedback = new WeakMap();
+function replayWindow(take,index,time) {
+  if (!replayFeedback.has(take.frames)) replayFeedback.set(take.frames,breathReview(take));
+  return replayFeedback.get(take.frames).find(w=>w.kind && time>=w.time && time<=w.end)
+    ?? breathWindow(take,index);
+}
+async function measureTrack(take) {
+  const bytes = take.url ? await (await fetch(take.url)).arrayBuffer()
+    : new Uint8Array(await recordingStore.audio(take.id)).buffer;
+  const decoder = new OfflineAudioContext(1, 1, 48000);
+  const buffer = await decoder.decodeAudioData(bytes);
+  const samples = buffer.getChannelData(0);
+  const result = {mode: take.mode, frames: []};
+  for (const frame of take.frames) {
+    const end = Math.round(frame.time * buffer.sampleRate);
+    const slice = end>=4096 && end<=samples.length ? samples.subarray(end-4096,end) : null;
+    const hz = slice ? pitch(slice,buffer.sampleRate) : frame.hz;
+    const periodicity = slice ? cycleMatch(slice,buffer.sampleRate,hz) : frame.periodicity;
+    const detail = slice ? pitchDetail(slice,buffer.sampleRate) : [];
+    const rms = slice ? Math.sqrt(slice.reduce((s,v)=>s+v*v,0)/slice.length) : frame.rms;
+    result.frames.push({...frame, hz, periodicity, detail, rms, axisCenter: followPitch(result, hz)});
+    if (result.frames.length % 80 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  return {...take,frames:result.frames};
+}
+
 async function openTake() {
+  $('feedback').textContent='问题与练法';
+  $('feedback').disabled=working || !current;
   if (panels.has('review')) closePanel('review');
   video.srcObject = null;
   if (!current) {
@@ -586,6 +616,11 @@ async function openTake() {
   $('seek').value = 0;
   showLyrics(take);
   showFlags(take);
+  const needsReview = !take.frames[0]?.detail && !breathCache.has(take) && take.frames.length>=10 && take.drill!=='hiss';
+  if (needsReview) {
+    $('feedback').disabled=true;
+    $('feedback').textContent='正在复测…';
+  }
   paint(take, 0);
   if (!take.url) {
     try {
@@ -593,11 +628,28 @@ async function openTake() {
       if (current !== take || working) return;
       take.url = URL.createObjectURL(new Blob([bytes], { type: take.mimeType }));
     } catch {
-      if (current === take) $('status').textContent = '这段录制的音视频无法读取。';
+      if (current === take) {
+        $('status').textContent = '这段录制的音视频无法读取。';
+        $('feedback').textContent='问题与练法';
+        $('feedback').disabled=working;
+      }
       return;
     }
   }
   video.src = take.url;
+  if (needsReview) {
+    try {
+      breathCache.set(take,await measureTrack(take));
+      if (current===take && !working) paint(take,video.currentTime);
+    } catch {
+      if (current===take && !working) $('status').textContent='原音轨复测失败，仅显示原有分析。';
+    } finally {
+      if(current===take) {
+        $('feedback').disabled=working;
+        $('feedback').textContent='问题与练法';
+      }
+    }
+  }
 }
 
 function seek(time) {
@@ -683,20 +735,8 @@ function renderTakeList() {
       button.disabled = true;
       button.textContent = '分析中…';
       try {
-        const bytes = take.url ? await (await fetch(take.url)).arrayBuffer()
-          : new Uint8Array(await recordingStore.audio(take.id)).buffer;
-        const decoder = new OfflineAudioContext(1, 1, 48000);
-        const buffer = await decoder.decodeAudioData(bytes);
-        const samples = buffer.getChannelData(0);
-        const result = {mode: take.mode, frames: []};
-        for (const frame of take.frames) {
-          const end = Math.round(frame.time * buffer.sampleRate);
-          const slice = end>=4096 && end<=samples.length ? samples.subarray(end-4096,end) : null;
-          const hz = slice ? pitch(slice,buffer.sampleRate) : frame.hz;
-          const periodicity = slice ? cycleMatch(slice,buffer.sampleRate,hz) : frame.periodicity;
-          result.frames.push({...frame, hz, periodicity, axisCenter: followPitch(result, hz)});
-          if (result.frames.length % 80 === 0) await new Promise(resolve => setTimeout(resolve, 0));
-        }
+        const result = await measureTrack(take);
+        breathCache.delete(take);
         if (!takes.includes(take) || working) return;
         take.frames = result.frames;
         await selectTake();
@@ -816,18 +856,30 @@ $('takeLibrary').onclick = () => {
   openPanel('library');
   renderTakeList();
 };
-function feedbackPlot(take, { metric, time, end }) {
+function feedbackPlot(take, { metric, time, end, rate }) {
   const level = metric === 'level' || metric === 'breath';
   const labels = { breath:'收音强弱 · 色带为观察区间', level: '录入音量', head: '头部俯仰', mouth: '相对唇开度', pitch: '实唱音高',
     beat: '实唱音高 · 竖线为练习拍点', rhythm: '实唱音高 · 台阶处为换音', gap: '检出音高 · 空白为未检出' };
   if (!labels[metric]) return null;
-  const from = Math.max(0, time - .6), to = Math.min(take.duration, end ? end + .4 : time + 1.6);
+  const from = rate ? time : Math.max(0,time-.6);
+  const to = rate ? end : Math.min(take.duration, end ? end + .4 : time + 1.6);
   if (!(to > from)) return null;
   const samples = take.frames.filter(f => f.time >= from && f.time <= to).map(f => {
     const value = level ? (f.rms > 0 ? 20*Math.log10(f.rms) : null) : metric === 'head' ? f.motion?.headAngle
       : metric === 'mouth' ? f.motion?.ratio : f.hz ? midi(f.hz) : null;
     return { time: f.time, value };
   });
+  if (!level && rate) {
+    samples.length=0;
+    labels.pitch='颤动音高估计 · 已排除短暂倍频';
+    for (const f of take.frames) {
+      if(f.time<from || f.time>to) continue;
+      if (f.detail?.length) f.detail.forEach((h,i)=>samples.push({time:f.time+(i-2)*.02,value:h?midi(h):null}));
+      else samples.push({time:f.time,value:f.hz?midi(f.hz):null});
+    }
+    const center=middle(samples.map(s=>s.value).filter(Number.isFinite));
+    for(const s of samples) if(s.value!=null && Math.abs(s.value-center-12)<.65) s.value-=12;
+  }
   const values = samples.map(f => f.value).filter(Number.isFinite);
   if (!values.length) return null;
   const target = metric === 'pitch' ? targetAt(take, time) : null;
@@ -871,7 +923,8 @@ $('feedback').onclick = () => {
   openPanel('review');
   const container = $('findings');
   container.replaceChildren();
-  const findings = practiceFeedback(current, previous);
+  const measured = breathCache.get(current) ?? current;
+  const findings = practiceFeedback(current, previous, measured);
   if (!findings.length) container.textContent = '这段没有检出稳定的人声音高。可以在安静处录一个短长音再看。';
   for (const finding of findings) {
     const { time, title, advice, cue } = finding;
@@ -881,10 +934,10 @@ $('feedback').onclick = () => {
     const description = document.createElement('p');
     description.textContent = cue;
     article.append(heading);
-    const plot = feedbackPlot(current, finding);
+    const plot = feedbackPlot(finding.metric==='breath' ? measured : current, finding);
     if (plot) article.append(plot);
-    if (finding.warning) {
-      const pitchPlot = feedbackPlot(current,{...finding,metric:'pitch'});
+    if (finding.warning || finding.rate) {
+      const pitchPlot = feedbackPlot(measured,{...finding,metric:'pitch'});
       if (pitchPlot) article.append(pitchPlot);
     }
     article.append(description);
@@ -1328,7 +1381,7 @@ function paint(recording, time) {
   $('tuner').hidden = !free;
   $('reading').hidden = free;
   const index = active ? take.frames.length-1 : take.frames.indexOf(frame);
-  const w = breathWindow(take,index);
+  const w = active ? breathWindow(take,index) : replayWindow(breathCache.get(take) ?? take,index,time);
   const prefix = active ? '实时' : recording ? '回放' : '气息参考';
   const label = take.drill === 'hiss' ? '嘶音' : '持续音';
   const measure = w?.rate ? w.rate.toFixed(1)+' Hz' : w?.warning && w.kind==='drop'

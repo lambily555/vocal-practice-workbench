@@ -16,10 +16,17 @@ function middle(values) {
 }
 
 // Fit a periodic pitch modulation using actual timestamps, after removing pitch drift.
-function modulation(times, residual) {
+function detrend(times,cents) {
+  const mean = a => a.reduce((s,v)=>s+v,0)/a.length;
+  const t = mean(times), p = mean(cents);
+  const slope = mean(times.map((v,i)=>(v-t)*(cents[i]-p)))/mean(times.map(v=>(v-t)**2));
+  return cents.map((v,i)=>v-p-slope*(times[i]-t));
+}
+
+function modulation(times, residual, short=false) {
   const energy = residual.reduce((s,v)=>s+v*v,0);
-  if (energy < residual.length*10**2) return 0;
-  let best = .66, rate = 0;
+  if (energy < residual.length*(short?8:10)**2) return 0;
+  let best = short ? .59 : .66, rate = 0;
   const limit = Math.min(7.5, .48*(times.length-1)/times.at(-1));
   for (let hz=3.5; hz<=limit; hz+=.125) {
     let ss=0, cc=0, sc=0, ys=0, yc=0;
@@ -34,9 +41,75 @@ function modulation(times, residual) {
   return rate;
 }
 
-const breathNames = {steady:'相对平稳',fade:'渐弱',rise:'渐强',dynamic:'强弱变化',vibrato:'疑似规律颤音',
+const breathNames = {quiet:'弱声收尾 · 依据不足',steady:'相对平稳',fade:'渐弱',rise:'渐强',dynamic:'强弱变化',vibrato:'疑似规律颤音',
   drift:'音高变化',drop:'变弱伴音高下滑',unstable:'强弱与音高不规则波动',weaker:'变弱伴周期性下降'};
+// Three overlapping 40 ms windows retain short pitch cycles between display frames.
+function pitchDetail(samples, rate) {
+  const step = Math.max(1,Math.round(rate/12000));
+  const size = Math.floor(.04*rate/step);
+  const x = new Float32Array(size);
+  return [40,20,0].map(ms=>{
+    const start = samples.length-Math.round(ms*rate/1000)-size*step;
+    if (start<0) return null;
+    let energy=0;
+    for(let i=0;i<size;i++){
+      let sum=0;
+      for(let j=0;j<step;j++) sum+=samples[start+i*step+j];
+      x[i]=sum/step;
+      energy+=x[i]*x[i];
+    }
+    if (energy<size*6e-6) return null;
+    let norm=2*energy, prev=0, before=0;
+    for(let lag=1;lag<size*.36;lag++){
+      norm-=x[lag-1]**2+x[size-lag]**2;
+      let cross=0;
+      for(let i=lag;i<size;i++) cross+=x[i]*x[i-lag];
+      const v=2*cross/norm;
+      if(lag>=5 && prev>.84 && prev>before && prev>=v){
+        const offset=.5*(before-v)/(before-2*prev+v);
+        return Math.round(10*rate/step/(lag-1+offset))/10;
+      }
+      before=prev; prev=v;
+    }
+    return null;
+  });
+}
+
+function shortVibrato(take,end) {
+  if(end<9 || take.drill==='hiss' || !take.frames[end]?.detail) return null;
+  const frames=take.frames.slice(end-9,end+1);
+  const hz=frames.flatMap(f=>f.detail || []);
+  if(hz.length!==30 || hz.some(v=>!(v>0))) return null;
+  const start=frames[0].time, stop=frames.at(-1).time;
+  if(frames.some((f,i)=>i && Math.abs(f.time-frames[i-1].time-.06)>.025)) return null;
+  const times=frames.flatMap(f=>[0,.02,.04].map(dt=>f.time-start+dt));
+  // A dominant second harmonic can briefly double the estimated fundamental.
+  const center=middle(hz);
+  const cents=hz.map(h=>1200*Math.log2(h/center));
+  const doubled=cents.filter(c=>Math.abs(c-1200)<65);
+  if(doubled.length<=6) {
+    for(let i=0;i<cents.length;i++) if(Math.abs(cents[i]-1200)<65) cents[i]-=1200;
+  }
+  if(Math.max(...cents)-Math.min(...cents)>100) return null;
+  const delta=a=>Math.round(middle(a.slice(-6))-middle(a.slice(0,6)));
+  const pitch=delta(cents);
+  if(Math.abs(pitch)>40) return null;
+  const residual=detrend(times,cents);
+  const rate=modulation(times,residual,true);
+  if(!rate || rate*times.at(-1)<3) return null;
+  const levels=frames.map(f=>20*Math.log10(f.rms));
+  return {start,stop,rate,pitch,kind:'vibrato',warning:false,change:delta(levels),
+    range:Math.round(Math.max(...levels)-Math.min(...levels)),scatter:Math.round(middle(residual.map(Math.abs)))};
+}
+
 function breathWindow(take, end) {
+  const short=shortVibrato(take,end);
+  if(short) {
+    for (const offset of [1,2]) {
+      const prev=shortVibrato(take,end-offset);
+      if(prev && Math.abs(prev.rate-short.rate)<=.65) return {...short,start:prev.start};
+    }
+  }
   if (end < 17) return null;
   const frames = take.frames.slice(end-17,end+1);
   const start = frames[0].time, stop = frames.at(-1).time;
@@ -55,10 +128,7 @@ function breathWindow(take, end) {
   const span = Math.max(...cents)-Math.min(...cents);
   if (span>180) return null;
   const times = frames.map(f=>f.time-start);
-  const mean = a => a.reduce((s,v)=>s+v,0)/a.length;
-  const t = mean(times), p = mean(cents);
-  const slope = mean(times.map((v,i)=>(v-t)*(cents[i]-p)))/mean(times.map(v=>(v-t)**2));
-  const residual = cents.map((v,i)=>v-p-slope*(times[i]-t));
+  const residual = detrend(times,cents);
   w.rate = modulation(times,residual);
   w.pitch = Math.round(difference(cents));
   w.scatter = Math.round(middle(residual.map(Math.abs)));
@@ -83,7 +153,7 @@ function breathWindow(take, end) {
   w.moved = (angles.length>=8 && Math.abs(difference(angles))>10) ||
     (shoulders.length>=8 && Math.abs(difference(shoulders))>.04);
   if (change<=-6 && w.pitch<=-35) w.kind='drop';
-  else if (change<=-6 && w.loss>=10) w.kind='weaker';
+  else if (change<=-6 && w.loss>=10) w.kind=(middle(levels.slice(-5)) < -32 || (change<=-18 && Math.abs(w.pitch)<20)) ? 'quiet' : 'weaker';
   else if (unusual && range>=8 && Math.abs(change)<6) w.kind='unstable';
   else if (w.scatter>=18 || Math.abs(w.pitch)>=35) w.kind='drift';
   w.warning = ['drop','weaker','unstable'].includes(w.kind);
@@ -93,10 +163,22 @@ function breathWindow(take, end) {
 function breathReview(take) {
   const spans = [];
   let last, best;
-  for (let i=17; i<take.frames.length; i++) {
+  const trills=[];
+  const endings=[];
+  for (let i=10; i<take.frames.length; i++) {
     const w = breathWindow(take,i);
     if (!w) continue;
     if (!best || w.rate && !best.rate || !best.rate && w.range>best.range) best=w;
+    if (w.kind==='quiet') {
+      const quiet=endings.at(-1);
+      if(quiet && w.start<=quiet.stop) quiet.stop=w.stop;
+      else endings.push(w);
+    }
+    if (w.rate) {
+      const prev=trills.at(-1);
+      if(prev && w.start<=prev.stop) prev.stop=w.stop;
+      else trills.push(w);
+    }
     if (!w.warning) continue;
     if (last && w.start<=last.stop) last.stop=w.stop;
     else spans.push(last=w);
@@ -104,6 +186,11 @@ function breathReview(take) {
   const hiss = take.drill==='hiss';
   if (!best) return hiss ? [{time:0,title:'嘶音 · 连续信号不足',
     cue:'靠近麦克风，在安静处轻发「嘶」两三秒。',advice:'未收到约一秒连续且足够清晰的信号。'}] : [];
+  for(const quiet of endings) {
+    if(!spans.some(w=>w.start<=quiet.stop && w.stop>=quiet.start)) spans.push(quiet);
+  }
+  spans.push(...trills);
+  spans.sort((a,b)=>a.start-b.start);
   if (!spans.length) spans.push(best);
   return spans.map(w=>{
     const {start,stop,kind,warning,range,change,pitch,rate,loss,scatter,moved} = w;
@@ -111,6 +198,7 @@ function breathReview(take) {
     let cue = '未见多项信号同时异常。有意的强弱处理可以保留。';
     if (hiss) cue='自然吸气，肩放松，轻发两三秒「嘶」。这里只观察声音强弱。';
     if (rate) cue='音高有规律地往复，约每秒 '+rate.toFixed(1)+' 次。若是有意颤音，无需压平。';
+    if (kind==='quiet') cue='弱声时底噪会影响周期相似度，仅凭这两项不判断气息失稳。';
     if (kind==='drop') cue=(ending?'停顿前':'这段')+'声音变弱，音高也下滑。若想唱平，提前换气，先轻哼两秒，再唱回短句。';
     if (kind==='weaker') cue='轻哼两秒，再换同一元音，保持话筒距离。若是有意轻声收尾，可以保留。';
     if (kind==='unstable') cue='先轻发均匀的「嘶」，再用舒服的音高哼两秒，最后带回短句，对比起伏。';
@@ -120,14 +208,14 @@ function breathReview(take) {
       loss==null?'未使用声波周期数据':'周期相似度变化 '+(-loss)+' 个百分点');
     if (w.baseline!=null) evidence.push('本遍此前相邻帧音高变化中位数 '+w.baseline+' 音分');
     if (warning) evidence.push('提示依据'+(moved?'较弱，动作可能影响收音':loss>=10 && pitch<=-35?'较强，三项同时变化':'有限，两项同时变化'));
-    return {time:start,end:stop,metric:'breath',warning,cue,
+    return {time:start,end:stop,metric:'breath',warning,rate,kind,range,pitch,cue,
       title:(hiss?'嘶音':warning?'建议回听':'气息参考')+' · '+start.toFixed(1)+'–'+stop.toFixed(1)+' 秒 · '+breathNames[kind],
-      advice:'起始约一秒内，'+evidence.join('，')+'。'+(warning?'多项变化同时出现，也可能是滑音、收尾、咬字或话筒移动。':'')+'不能直接测量气流或判断演唱意图。'};
+      advice:'起始分析窗口内，'+evidence.join('，')+'。'+(warning?'多项变化同时出现，也可能是滑音、收尾、咬字或话筒移动。':'')+'不能直接测量气流或判断演唱意图。'};
   });
 }
 
-function practiceFeedback(take, other) {
-  const findings = breathReview(take);
+function practiceFeedback(take, other, measured=take) {
+  const findings = breathReview(measured);
   if (!findings.length && take.frames.length) findings.push({
     title:'气息参考 · 持续音样本不足',time:take.frames.find(f=>f.hz)?.time ?? 0,
     cue:'选「② 轻哼」，用舒服的中音轻哼两三秒，再选「③ 短句」唱回原句。',

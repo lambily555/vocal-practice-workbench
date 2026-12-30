@@ -77,3 +77,36 @@ for(const freq of [110,220,440,880]){
  }
 }
 console.log('16 waveform checks passed');
+
+const soft = sample(t=>-14-26*t);
+soft.frames.forEach((f,i)=>f.periodicity=i<10?.99:.85);
+assert.equal(breathWindow(soft,17).warning,false);
+const short = sample(flat);
+short.frames = short.frames.slice(0,12);
+short.frames.forEach(f=>f.detail=[-.04,-.02,0].map(dt=>220*2**(14*Math.sin(2*Math.PI*5.5*(f.time+dt))/1200)));
+assert.equal(breathReview(short)[0]?.warning,false);
+assert.match(breathReview(short)[0].title,/颤音/);
+short.frames.forEach(f=>f.detail=[220,220,220]);
+assert.equal(breathReview(short).length,0);
+const softDrop = sample(t=>-14-26*t,fall);
+softDrop.frames.forEach((f,i)=>f.periodicity=i<10?.99:.85);
+assert.equal(kind(softDrop),'drop');
+for(const sr of [44100,48000,96000]){
+  for(const speed of [0,5.5,6]){
+    const signal=new Float32Array(sr);
+    let phase=0;
+    for(let i=0;i<sr;i++){
+      const t=i/sr;
+      phase+=2*Math.PI*330*2**(18*Math.sin(2*Math.PI*speed*t)/1200)/sr;
+      signal[i]=.012*Math.sin(phase);
+    }
+    const take=sample(()=>-42);
+    take.frames=take.frames.slice(0,12);
+    for(const f of take.frames){
+      const end=Math.round((f.time+.1)*sr);
+      f.detail=context.pitchDetail(signal.subarray(end-Math.ceil(.085*sr),end),sr);
+    }
+    assert.equal(breathReview(take).some(w=>w.rate>0),speed>0,sr+' / '+speed);
+  }
+}
+console.log('Short vibrato and soft endings passed');
