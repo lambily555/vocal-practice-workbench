@@ -99,7 +99,7 @@ jobs:
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
           mkdir "$RUNNER_TEMP/site"
-          git archive HEAD index.html style.css app.js pitch.js review.js web-store.js models .nojekyll |
+          git archive HEAD index.html style.css app.js peak-guard.js pitch.js review.js web-store.js models .nojekyll |
             tar -x -C "$RUNNER_TEMP/site"
       - uses: actions/upload-pages-artifact@v4
         with:

@@ -355,18 +355,21 @@ function inputGain(context, source) {
   }
   return gain;
 }
-function protectPeaks(context, gain) {
-  // Allow headroom before WaveShaper clamps its input to [-1, 1].
-  const headroom = context.createGain();
-  headroom.gain.value = 1 / 32;
-  const limiter = context.createWaveShaper();
-  limiter.curve = Float32Array.from({length: 16385}, (_, i) => {
-    const x = (i - 8192) / 256;
-    const magnitude = Math.abs(x);
-    return magnitude <= .65 ? x : Math.sign(x) * (.65 + .28 * Math.tanh((magnitude - .65) / .28));
+const guardModules = new WeakMap();
+async function protectPeaks(context, gain, ceiling = .62) {
+  if (!guardModules.has(context)) {
+    guardModules.set(context, context.audioWorklet.addModule('peak-guard.js').catch(error => {
+      guardModules.delete(context);
+      throw error;
+    }));
+  }
+  await guardModules.get(context);
+  const guard = new AudioWorkletNode(context, 'peak-guard', {
+    channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2],
+    processorOptions: { ceiling }
   });
-  gain.connect(headroom).connect(limiter);
-  return limiter;
+  gain.connect(guard);
+  return guard;
 }
 function micConstraints() {
   return {
@@ -431,8 +434,12 @@ $('micTest').onclick = async () => {
     }
     test.context = new AudioContext();
     const analyser = test.context.createAnalyser();
-    test.gain = inputGain(test.context, test.context.createMediaStreamSource(test.stream));
-    test.gain.connect(analyser);
+    const raw = test.context.createAnalyser();
+    test.context.createMediaStreamSource(test.stream).connect(raw);
+    test.gain = inputGain(test.context, raw);
+    const protectedInput = await protectPeaks(test.context,test.gain);
+    if (test !== micTrial) return;
+    protectedInput.connect(analyser);
     await test.context.resume();
     if (test !== micTrial) return;
     refreshMics().catch(() => {});
@@ -440,15 +447,17 @@ $('micTest').onclick = async () => {
     const samples = new Float32Array(analyser.fftSize);
     function readLevel() {
       analyser.getFloatTimeDomainData(samples);
-      let sum = 0, peak = 0;
+      let sum = 0;
       for (const sample of samples) {
         sum += sample * sample;
-        peak = Math.max(peak, Math.abs(sample));
       }
       const db = 10 * Math.log10(sum / samples.length);
       $('micLevel').value = Math.max(-60, db);
       $('micDb').textContent = Number.isFinite(db) ? db.toFixed(1) + ' dBFS' : '−∞ dBFS';
-      $('micStatus').textContent = peak >= .99 ? '接近削波，请降低输入音量或离麦克风远一些。'
+      raw.getFloatTimeDomainData(samples);
+      const inputPeak = samples.reduce((p,v)=>Math.max(p, Math.abs(v)),0);
+      $('micStatus').textContent = inputPeak >= .99 ? '麦克风输入接近满幅，请调低设备音量或离远一点。'
+        : inputPeak * test.gain.gain.value > .62 ? '强音保护中 · 已自动降低增益，电平表显示处理后的声音。'
         : db < -55 ? '暂未收到明显声音，请试唱并检查麦克风是否静音。'
         : db < -38 ? '信号偏弱，可以靠近麦克风再试唱。' : '已收到声音。';
     }
@@ -489,11 +498,11 @@ $('record').onclick = async () => {
     const analyser = audio.createAnalyser();
     analyser.fftSize = 2 ** Math.ceil(Math.log2(audio.sampleRate * .08));
     const gain = inputGain(audio, source);
-    gain.connect(analyser);
+    const limited = await protectPeaks(audio, gain);
+    limited.connect(analyser);
     const output = audio.createMediaStreamDestination();
-    const limited = protectPeaks(audio, gain);
     limited.connect(output);
-    recorder = new MediaRecorder(new MediaStream([...output.stream.getAudioTracks(), ...stream.getVideoTracks()]));
+    recorder = new MediaRecorder(new MediaStream([...output.stream.getAudioTracks(), ...stream.getVideoTracks()]), {audioBitsPerSecond:128000});
     const chunks = [];
     recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
     recorder.onstop = async () => {
@@ -501,6 +510,7 @@ $('record').onclick = async () => {
       source.disconnect();
       gain.disconnect();
       limited.disconnect();
+      limited.port.postMessage('stop');
       output.stream.getAudioTracks().forEach(track => track.stop());
       stream.getTracks().forEach(track => track.stop());
       active = null;
@@ -658,17 +668,26 @@ function seek(time) {
   paint(current, video.currentTime);
 }
 $('seek').oninput = event => seek(Number(event.target.value));
+async function playRecording() {
+  audio ??= new AudioContext();
+  await audio.resume();
+  if (!playbackGain) {
+    const gain = audio.createGain();
+    const guard = await protectPeaks(audio,gain,.90);
+    if (!playbackGain) {
+      audio.createMediaElementSource(video).connect(gain);
+      guard.connect(audio.destination);
+      playbackGain = gain;
+    } else guard.port.postMessage('stop');
+  }
+  applyVolume();
+  await video.play();
+}
+
 $('play').onclick = async () => {
   if (!video.paused) return video.pause();
   try {
-    audio ??= new AudioContext();
-    if (!playbackGain) {
-      playbackGain = audio.createGain();
-      audio.createMediaElementSource(video).connect(playbackGain).connect(audio.destination);
-    }
-    applyVolume();
-    await audio.resume();
-    await video.play();
+    await playRecording();
   } catch {
     $('status').textContent = '无法播放这段录制。';
   }
@@ -945,7 +964,7 @@ $('feedback').onclick = () => {
       closePanel('review');
       if (working) return;
       seek(Math.max(0,time-.35));
-      try { await video.play(); } catch { $('status').textContent = '已定位到片段，点播放即可回听。'; }
+      try { await playRecording(); } catch { $('status').textContent = '已定位到片段，点播放即可回听。'; }
     }, article);
     const lessons = {
       pitch:['单音听唱','BV1My411z7kb/'], beat:['四分音符拍点','BV1TY411c7oD/'],

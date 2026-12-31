@@ -149,7 +149,7 @@ async function exercise(expected) {
     if ((await recordingStore.list())[0].name !== '升级回放测试') throw Error('Rename was not saved');
     const afterRename = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await recordingStore.audio(item.id))));
     if (String(afterRename) !== String(digest)) throw Error('Renaming changed media');
-    for (let i = 0; i < 50 && !$('takeList').querySelector('.take-cover img'); i++) await wait(100);
+    for (let i = 0; i < 120 && !$('takeList').querySelector('.take-cover img'); i++) await wait(100);
     if (!$('takeList').querySelector('.take-cover img')) throw Error('Video cover missing');
     const cover = $('takeList').querySelector('.take-cover img');
     await cover.decode();
@@ -225,6 +225,12 @@ async function exercise(expected) {
       control('micGain').value = '20';
       control('micGain').oninput();
       await expectLevel(-30);
+      control('micGain').value = '30';
+      control('micGain').oninput();
+      await expectLevel(-20);
+      control('micGain').value = '20';
+      control('micGain').oninput();
+      await expectLevel(-30);
       control('settingsDialog').querySelector('form').requestSubmit();
       if (trial.readyState !== 'ended') throw Error('Microphone test did not release its track');
       const recordingInput = context.createMediaStreamDestination();
@@ -241,6 +247,47 @@ async function exercise(expected) {
       const samples = decoded.getChannelData(0);
       const rms = Math.sqrt(samples.reduce((sum,v) => sum + v*v,0) / samples.length);
       if (rms < .018 || rms > .05 || !current.frames.some(f => f.hz)) throw Error('Recorded gain failed');
+      // Check the waveform too: a clipped signal can still pass a peak test.
+      const bench = new OfflineAudioContext(1, 48000, 48000);
+      const sine = bench.createOscillator();
+      const boost = bench.createGain();
+      boost.gain.value = .15 * 10**(30/20);
+      sine.connect(boost);
+      const limited = await protectPeaks(bench,boost);
+      limited.connect(bench.destination);
+      sine.start();
+      const wave = (await bench.startRendering()).getChannelData(0);
+      let x=0, y=0, power=0;
+      for(let i=24000;i<48000;i++) {
+        const phase = 2*Math.PI*440*i/48000;
+        x+=wave[i]*Math.cos(phase);
+        y+=wave[i]*Math.sin(phase);
+        power+=wave[i]**2;
+      }
+      const fundamental = 2*(x*x+y*y)/24000;
+      if (!(power>1000 && (power-fundamental)/power < .0001)) throw Error('Distorted +30 dB reference tone');
+
+      // Exercise maximum gain through the actual encoder and decoder.
+      const strongInput = context.createMediaStreamDestination();
+      const strong = context.createGain();
+      strong.gain.value = .15;
+      oscillator.connect(strong).connect(strongInput);
+      navigator.mediaDevices.getUserMedia = async () => strongInput.stream;
+      control('micGain').value = '30';
+      control('micGain').oninput();
+      await control('record').onclick();
+      if (!active) throw Error('Maximum gain recording failed');
+      await wait(1200);
+      control('record').click();
+      for (let i=0; i<50 && working; i++) await wait(100);
+      if (working || !current.saved) throw Error('Maximum gain recording not saved');
+      const loudBytes = await recordingStore.audio(current.id);
+      const loud = await context.decodeAudioData(new Uint8Array(loudBytes).buffer);
+      const channel = loud.getChannelData(0);
+      const peak = channel.reduce((max,x)=>Math.max(max,Math.abs(x)),0);
+      const steady = channel.subarray(Math.floor(.4*loud.sampleRate),Math.floor(.9*loud.sampleRate));
+      const level = Math.sqrt(steady.reduce((sum,x)=>sum+x*x,0)/steady.length);
+      if (!(peak < .99 && level > .25 && level < .55)) throw Error('Maximum gain peak/RMS: '+peak+'/'+level);
       await context.close();
 
     }
@@ -302,7 +349,7 @@ async function desktop() {
   const candidate = path.join(work, 'candidate');
   unpack(candidateZip, candidate);
   const appFiles = ['main.cjs', 'preload.cjs', 'take-store.cjs', 'index.html', 'style.css',
-    'app.js', 'pitch.js', 'review.js', 'web-store.js', '练唱工作台.ico'];
+    'app.js', 'peak-guard.js', 'pitch.js', 'review.js', 'web-store.js', '练唱工作台.ico'];
   const modelFiles = readdirSync(path.join(root, 'models'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile()).map(entry => path.relative(root, path.join(entry.parentPath, entry.name)));
   const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');

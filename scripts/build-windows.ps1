@@ -9,7 +9,7 @@ $stage = Join-Path $OutputDirectory 'VocalPractice'
 $app = Join-Path $stage 'app'
 New-Item -ItemType Directory -Force -Path $app | Out-Null
 foreach ($file in @('main.cjs', 'preload.cjs', 'take-store.cjs', 'index.html', 'style.css',
-    'app.js', 'pitch.js', 'review.js', 'web-store.js', '练唱工作台.ico')) {
+    'app.js', 'peak-guard.js', 'pitch.js', 'review.js', 'web-store.js', '练唱工作台.ico')) {
   Copy-Item -LiteralPath (Join-Path $source $file) -Destination $app
 }
 Copy-Item -LiteralPath (Join-Path $source 'models') -Destination $app -Recurse
